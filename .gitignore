@@ -1,0 +1,19 @@
+# Build & publish outputs
+dist/
+publish/
+bin/
+obj/
+
+# UI dependencies & build cache
+ui/node_modules/
+ui/build/
+ui/.cache/
+
+# IDE & OS
+.vs/
+.vscode/
+*.user
+*.suo
+*.log
+.DS_Store
+Thumbs.db

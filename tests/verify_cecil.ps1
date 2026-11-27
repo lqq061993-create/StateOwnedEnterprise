@@ -1,0 +1,127 @@
+﻿param(
+    [string]$GameInstallDir = 'D:\steam\steamapps\common\Cities Skylines II'
+)
+
+# 国有企业 —— 符号解析校验
+#
+# 逐个核对 StateOwnedEnterprise.dll 里引用的游戏类型/成员是否真实存在。
+# 目的：把「凭记忆写错 API」这类错误挡在上机之前。
+# 与 verify_soe_components.ps1 互补：那个查组件可序列化性，这个查外部引用有效性。
+
+$ErrorActionPreference = 'Stop'
+
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $pwsh = Get-Command pwsh -ErrorAction SilentlyContinue
+    if ($null -eq $pwsh) { throw 'pwsh (.NET 8+) is required.' }
+    & $pwsh.Source -NoProfile -ExecutionPolicy Bypass -File $PSCommandPath -GameInstallDir $GameInstallDir
+    exit $LASTEXITCODE
+}
+
+$managed = $GameInstallDir
+if (Test-Path (Join-Path $GameInstallDir 'Game.dll')) { }
+elseif (Test-Path (Join-Path $GameInstallDir 'Cities2_Data\Managed\Game.dll')) {
+    $managed = Join-Path $GameInstallDir 'Cities2_Data\Managed'
+} else { throw "Game.dll not found under '$GameInstallDir'" }
+
+$dll = Join-Path $PSScriptRoot '..\dist\StateOwnedEnterprise.dll'
+if (-not (Test-Path -LiteralPath $dll)) { throw "Assembly not built: $dll" }
+
+[void][System.Reflection.Assembly]::LoadFrom((Join-Path $managed 'Colossal.Mono.Cecil.dll'))
+
+$rp = New-Object Colossal.Mono.Cecil.ReaderParameters
+$rp.ReadingMode = [Colossal.Mono.Cecil.ReadingMode]::Immediate
+$resolver = New-Object Colossal.Mono.Cecil.DefaultAssemblyResolver
+$resolver.AddSearchDirectory($managed)
+$rp.AssemblyResolver = $resolver
+
+$asm = [Colossal.Mono.Cecil.AssemblyDefinition]::ReadAssembly($dll, $rp)
+
+# 本模组依赖的关键游戏 API —— 缺一不可
+$required = @(
+    @{ Type = 'Game.City.PlayerMoney';        Member = 'get_money' },
+    @{ Type = 'Game.City.PlayerMoney';        Member = 'Add' },
+    @{ Type = 'Game.City.PlayerMoney';        Member = 'Subtract' },
+    @{ Type = 'Game.City.PlayerMoney';        Member = 'm_Unlimited' },
+    @{ Type = 'Game.Simulation.CitySystem';   Member = 'City' },
+    @{ Type = 'Game.Companies.CompanyData';   Member = $null },
+    @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_Income' },
+    @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_Profit' },
+    @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_WagePaid' },
+    @{ Type = 'Game.Buildings.PropertyRenter'; Member = 'm_Property' },
+    @{ Type = 'Game.Buildings.Renter';         Member = 'm_Renter' },
+    @{ Type = 'Game.Buildings.Building';       Member = $null },
+    @{ Type = 'Game.Common.Deleted';           Member = $null },
+    @{ Type = 'Game.Prefabs.PrefabRef';        Member = 'm_Prefab' },
+    @{ Type = 'Game.Prefabs.CompanyObject';    Member = $null }
+)
+
+$errors = New-Object System.Collections.ArrayList
+$resolvedNames = New-Object System.Collections.ArrayList
+
+foreach ($req in $required) {
+    $type = $null
+    foreach ($mod in $asm.Modules) {
+        foreach ($ref in $mod.GetTypeReferences()) {
+            if ($ref.FullName -eq $req.Type) { $type = $ref; break }
+        }
+        if ($null -ne $type) { break }
+    }
+
+    if ($null -eq $type) {
+        # 未被直接引用也可能存在，从 Game.dll 直接查
+        $game = $resolver.Resolve([Colossal.Mono.Cecil.AssemblyNameReference]::new('Game', [Version]::new(0, 0, 0, 0)))
+        $type = $game.MainModule.GetType($req.Type)
+        if ($null -eq $type) {
+            [void]$errors.Add("missing type: $($req.Type)")
+            continue
+        }
+    }
+
+    $resolved = $type.Resolve()
+    if ($null -eq $resolved) {
+        [void]$errors.Add("cannot resolve: $($req.Type)")
+        continue
+    }
+
+    if ($null -ne $req.Member) {
+        $found = $false
+        foreach ($f in $resolved.Fields) { if ($f.Name -eq $req.Member) { $found = $true; break } }
+        if (-not $found) {
+            foreach ($p in $resolved.Properties) { if ($p.Name -eq $req.Member) { $found = $true; break } }
+        }
+        if (-not $found) {
+            foreach ($m in $resolved.Methods) { if ($m.Name -eq $req.Member) { $found = $true; break } }
+        }
+        if (-not $found) {
+            [void]$errors.Add("missing member: $($req.Type).$($req.Member)")
+            continue
+        }
+        [void]$resolvedNames.Add("$($req.Type).$($req.Member)")
+    } else {
+        [void]$resolvedNames.Add($req.Type)
+    }
+}
+
+# 额外：确认我们自己的组件都能找到对应类型引用
+$ownTypes = @('StateOwnedEnterprise.SoeTreasury','StateOwnedEnterprise.SoeBuildingOwned',
+              'StateOwnedEnterprise.SoeCompanyTag','StateOwnedEnterprise.SoeLedgerEntry')
+foreach ($t in $ownTypes) {
+    $found = $asm.MainModule.GetType($t)
+    if ($null -eq $found) { [void]$errors.Add("missing own type: $t") }
+}
+
+Write-Host ''
+Write-Host "Required game symbols : $($required.Count)"
+Write-Host "Resolved              : $($resolvedNames.Count)"
+Write-Host "Own component types   : $($ownTypes.Count)"
+
+if ($errors.Count -gt 0) {
+    Write-Host ''
+    Write-Host "FAILED ($($errors.Count)):" -ForegroundColor Red
+    foreach ($e in $errors) { Write-Host "  - $e" -ForegroundColor Red }
+    exit 1
+}
+
+Write-Host ''
+Write-Host 'OK: every game symbol this mod depends on resolves.' -ForegroundColor Green
+exit 0

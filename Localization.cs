@@ -1,0 +1,255 @@
+using System.Collections.Generic;
+using Colossal;
+using Colossal.Localization;
+using Game.SceneFlow;
+
+namespace StateOwnedEnterprise
+{
+    public enum SoeLocaleLang
+    {
+        En,
+        ZhHans,
+        ZhHant,
+    }
+
+    /// <summary>
+    /// 三语本地化（en-US / zh-HANS / zh-HANT）。键前缀 SOE: 与 Options.*。
+    /// </summary>
+    public sealed class SoeLocaleSource : IDictionarySource
+    {
+        private readonly SoeLocaleLang m_Lang;
+        private readonly Settings m_Settings;
+
+        public SoeLocaleSource(SoeLocaleLang lang, Settings settings)
+        {
+            m_Lang = lang;
+            m_Settings = settings;
+        }
+
+        public IEnumerable<KeyValuePair<string, string>> ReadEntries(
+            IList<IDictionaryEntryError> errors,
+            Dictionary<string, int> indexCounts)
+        {
+            var list = new List<KeyValuePair<string, string>>(Entries.Length + 24);
+            for (int i = 0; i < Entries.Length; i++)
+            {
+                list.Add(new KeyValuePair<string, string>(Entries[i].Key, Pick(Entries[i])));
+            }
+
+            if (m_Settings != null)
+            {
+                AddSettingEntry(list, m_Settings.GetSettingsLocaleID(),
+                    "State-Owned Enterprise", "国有企业", "國營企業");
+
+                AddSettingEntry(list, m_Settings.GetOptionGroupLocaleID("soe_general"),
+                    "General", "常规设置", "一般設定");
+                AddSettingEntry(list, m_Settings.GetOptionGroupLocaleID("soe_advanced"),
+                    "Advanced", "高级设置", "進階設定");
+
+                AddSettingOption(list, nameof(Settings.DefaultDividendRate),
+                    "Default dividend rate", "默认利润上缴比例", "預設利潤上繳比例",
+                    "Default share of monthly profit remitted by newly nationalized enterprises (0-100%).",
+                    "新转为国企的企业每月盈利默认上缴比例（0-100%）。",
+                    "新轉為國營的企業每月盈餘預設上繳比例（0-100%）。");
+
+                AddSettingOption(list, nameof(Settings.DefaultWageMultiplierPercent),
+                    "Target wage multiplier", "目标工资倍率", "目標工資倍率",
+                    "Target wage multiplier (%) restored during profitable periods and applied to new SOEs.",
+                    "新国企默认工资倍率，并在盈利恢复期逐步回升至此目标值。",
+                    "新國營企業預設工資倍率，並在盈餘恢復期逐步回升至此目標值。");
+
+                AddSettingOption(list, nameof(Settings.AutoRemit),
+                    "Auto remit to treasury", "自动上缴国库", "自動上繳國庫",
+                    "When enabled, SOE remittances enter the treasury automatically; when off, they wait in the pending pool.",
+                    "开启后国企分红直接入国库；关闭时先进入待上缴池，需手动确认。",
+                    "開啟後國營企業盈餘直接進入國庫；關閉時先進入待上繳池，需手動確認。");
+
+                AddSettingOption(list, nameof(Settings.AutoSubsidy),
+                    "Auto cover losses", "自动补亏", "自動補虧",
+                    "Automatically cover SOE net losses from the treasury balance.",
+                    "开启后企业亏损时自动从国库拨付补贴冲抵。",
+                    "開啟後企業虧損時自動從國庫撥付補貼沖抵。");
+
+                AddSettingOption(list, nameof(Settings.LossToleranceDays),
+                    "Loss tolerance (periods)", "亏损容忍期（周期）", "虧損容忍期（週期）",
+                    "Consecutive loss periods tolerated before triggering an alert state.",
+                    "连续亏损超过该周期数后将触发告警状态（不强制关停）。",
+                    "連續虧損超過此週期數後將觸發警示狀態（不強制關閉）。");
+
+                AddSettingOption(list, nameof(Settings.EnablePanelHotkey),
+                    "Enable panel hotkey (Alt+E)", "启用面板快捷键（Alt+E）", "啟用面板快速鍵（Alt+E）",
+                    "Toggle the State-Owned Enterprise panel with Alt+E when no text input is focused.",
+                    "未聚焦文本输入框时，可使用 Alt+E 快速打开或关闭国企面板。",
+                    "未聚焦文字輸入框時，可使用 Alt+E 快速開啟或關閉國營企業面板。");
+
+                AddSettingOption(list, nameof(Settings.DetectConflicts),
+                    "Detect overlapping mods", "启动时检测重叠模组", "啟動時偵測重疊模組",
+                    "Log warnings at startup if mods that modify company income statistics are loaded.",
+                    "启动时检测是否同时加载了改写企业收入统计的重叠模组并输出警告。",
+                    "啟動時偵測是否同時載入了改寫企業收入統計的重疊模組並輸出警告。");
+
+                AddSettingOption(list, nameof(Settings.ResetToSafeDefaults),
+                    "Reset to safe defaults", "恢复默认设置", "重設為預設值",
+                    "Restore all State-Owned Enterprise settings to their recommended default values.",
+                    "将国有企业模组的所有设置恢复为推荐默认值。",
+                    "將國營企業模組的所有設定重設為建議預設值。");
+            }
+
+            return list;
+        }
+
+        public void Unload()
+        {
+        }
+
+        private string Pick((string Key, string En, string ZhHans, string ZhHant) entry)
+        {
+            switch (m_Lang)
+            {
+                case SoeLocaleLang.ZhHans: return entry.ZhHans;
+                case SoeLocaleLang.ZhHant: return entry.ZhHant;
+                default: return entry.En;
+            }
+        }
+
+        private string Pick(string en, string zhHans, string zhHant)
+        {
+            switch (m_Lang)
+            {
+                case SoeLocaleLang.ZhHans: return zhHans;
+                case SoeLocaleLang.ZhHant: return zhHant;
+                default: return en;
+            }
+        }
+
+        private void AddSettingEntry(
+            List<KeyValuePair<string, string>> list,
+            string key,
+            string en,
+            string zhHans,
+            string zhHant)
+        {
+            if (!string.IsNullOrEmpty(key))
+            {
+                list.Add(new KeyValuePair<string, string>(key, Pick(en, zhHans, zhHant)));
+            }
+        }
+
+        private void AddSettingOption(
+            List<KeyValuePair<string, string>> list,
+            string optionName,
+            string labelEn,
+            string labelZhHans,
+            string labelZhHant,
+            string descEn,
+            string descZhHans,
+            string descZhHant)
+        {
+            AddSettingEntry(list, m_Settings.GetOptionLabelLocaleID(optionName), labelEn, labelZhHans, labelZhHant);
+            AddSettingEntry(list, m_Settings.GetOptionDescLocaleID(optionName), descEn, descZhHans, descZhHant);
+        }
+
+        private static readonly (string Key, string En, string ZhHans, string ZhHant)[] Entries =
+        {
+            ("SOE:PANEL_TITLE",        "State-Owned Enterprises",         "国有企业",                         "國營企業"),
+            ("SOE:FAB_LABEL",          "SOE",                             "国企",                             "國企"),
+            ("SOE:TAB_TREASURY",       "Treasury",                        "国库",                             "國庫"),
+            ("SOE:TAB_COMPANIES",      "Enterprises",                     "国企",                             "國企"),
+            ("SOE:TAB_REPORT",         "Report",                          "报表",                             "報表"),
+            ("SOE:TREASURY_BALANCE",   "Treasury balance",                "国库余额",                         "國庫餘額"),
+            ("SOE:CITY_MONEY",         "City funds",                      "城市资金",                         "城市資金"),
+            ("SOE:DEPOSIT",            "Deposit",                         "存入",                             "存入"),
+            ("SOE:WITHDRAW",           "Withdraw",                        "取出",                             "取出"),
+            ("SOE:AMOUNT",             "Amount",                          "金额",                             "金額"),
+            ("SOE:ALL",                "All",                             "全部",                             "全部"),
+            ("SOE:ALL_CITY",           "All city",                        "全部城市",                         "全部城市"),
+            ("SOE:ALL_TREASURY",       "All treasury",                    "全部国库",                         "全部國庫"),
+            ("SOE:PENDING",            "Transferring",                    "转账中",                           "轉帳中"),
+            ("SOE:REMAINING",          "Remaining",                       "剩余",                             "剩餘"),
+            ("SOE:TRANSFER_REMAINING", "Transferring, remaining",         "转账中，剩余",                     "轉帳中，剩餘"),
+            ("SOE:CANCEL",             "Cancel",                          "取消",                             "取消"),
+            ("SOE:LEDGER",             "Recent activity",                 "最近流水",                         "最近流水"),
+            ("SOE:NO_LEDGER",          "No activity yet",                 "暂无流水",                         "暫無流水"),
+            ("SOE:SCOPE_TREASURY",     "Treasury",                        "国库",                             "國庫"),
+            ("SOE:SCOPE_COMPANY",      "Enterprise",                      "企业",                             "企業"),
+            ("SOE:LEDGER_KIND_1",      "Deposit",                         "存入",                             "存入"),
+            ("SOE:LEDGER_KIND_2",      "Withdraw",                        "取出",                             "取出"),
+            ("SOE:LEDGER_KIND_3",      "Remit",                           "上缴",                             "上繳"),
+            ("SOE:LEDGER_KIND_4",      "Subsidy",                         "补贴",                             "補貼"),
+            ("SOE:LEDGER_KIND_5",      "Arrears",                         "欠付",                             "欠付"),
+            ("SOE:LEDGER_KIND_6",      "Cover loss",                      "补亏",                             "補虧"),
+            ("SOE:LEDGER_KIND_7",      "Wage delta",                      "工资补差",                         "工資補差"),
+            ("SOE:LEDGER_KIND_8",      "Nationalize",                     "转为国企",                         "轉為國企"),
+            ("SOE:LEDGER_KIND_9",      "Cleanup",                         "清理并回",                         "清理併回"),
+            ("SOE:LEDGER_KIND_10",     "Privatize",                       "转回私营",                         "轉回私營"),
+            ("SOE:CONVERT",            "Nationalize",                     "转为国企",                         "轉為國企"),
+            ("SOE:REVERT",             "Privatize",                       "转回私营",                         "轉回私營"),
+            ("SOE:AUTO_REMIT",         "Auto remit (off by default)",     "自动上缴（默认关闭）",             "自動上繳（預設關閉）"),
+            ("SOE:AUTO_SUBSIDY",       "Auto subsidy",                    "自动补亏",                         "自動補虧"),
+            ("SOE:DIVIDEND_RATE",      "Dividend rate",                   "上缴比例",                         "上繳比例"),
+            ("SOE:WAGE_MULTIPLIER",    "Wage multiplier",                 "工资倍率",                         "工資倍率"),
+            ("SOE:PROD_INTENSITY",     "Production intensity",            "生产强度",                         "生產強度"),
+            ("SOE:LOSS_TOLERANCE",     "Loss tolerance (days)",           "亏损容忍期（天）",                 "虧損容忍期（天）"),
+            ("SOE:RESERVE_HINT",       "30-day reserve is locked",        "30 天运营资金已锁定",              "30 天營運資金已鎖定"),
+            ("SOE:ARREARS",            "Arrears",                         "欠付",                             "欠付"),
+            ("SOE:LIFETIME_REMITTED",  "Total remitted",                  "累计上缴",                         "累計上繳"),
+            ("SOE:LIFETIME_SUBSIDY",   "Total subsidy",                   "累计补贴",                         "累計補貼"),
+            ("SOE:LIFETIME_IN",        "Total deposited",                 "累计存入",                         "累計存入"),
+            ("SOE:LIFETIME_OUT",       "Total withdrawn",                 "累计取出",                         "累計取出"),
+            ("SOE:TOTAL_ASSETS",       "Total enterprise assets",         "国企总资产",                       "國企總資產"),
+            ("SOE:COMPANY_COUNT",      "Enterprise count",                "国企数量",                         "國企數量"),
+            ("SOE:IRON_RICE_BOWL",     "Job guarantee",                   "铁饭碗",                           "鐵飯碗"),
+            ("SOE:UNLIMITED_REFUSED",  "Unlimited money: transfers off",  "无限资金模式：互换已禁用",         "無限資金模式：互換已停用"),
+            ("SOE:EMPTY_STATE",        "No state-owned enterprises yet. Select an operating building to nationalize it.",
+                                       "还没有国有企业。选中一栋经营性建筑后可从建筑面板或上方卡片转换。",
+                                       "尚未有國營企業。選取一棟經營性建築後，可從建築面板或上方卡片轉換。"),
+            ("SOE:CONFIRM_REMIT",      "Move pending remit to treasury",  "把待上缴额转入国库",               "將待上繳額轉入國庫"),
+            ("SOE:PENDING_REMIT_LABEL","Pending remit",                   "待上缴",                           "待上繳"),
+            ("SOE:CONFIRM_REMIT_BTN",  "Move to treasury",                "转入国库",                         "轉入國庫"),
+            ("SOE:SELECTED_CARD_TITLE","Selected building",               "当前选中建筑",                     "目前選取建築"),
+            ("SOE:SELECTED_NONE",      "Select an operating building on the map to nationalize or manage it.",
+                                       "在地图上选中一栋经营性建筑后可在此转换或管理。",
+                                       "在地圖上選取一棟經營性建築後，可在此轉換或管理。"),
+            ("SOE:STATUS_SOE",         "State-Owned Enterprise",          "国有企业",                         "國營企業"),
+            ("SOE:STATUS_PRIVATE",     "Private operating company",       "私营经营企业",                     "私營經營企業"),
+            ("SOE:BUILDING_PREFIX",    "Building #",                      "建筑 #",                           "建築 #"),
+            ("SOE:STATUS_NORMAL",      "Healthy",                         "运转正常",                         "運作正常"),
+            ("SOE:BALANCE_RESERVE",    "Balance / 30d reserve",           "余额 / 30 天准备金",               "餘額 / 30 天準備金"),
+            ("SOE:ACCOUNT_BALANCE",    "Account balance",                 "账户余额",                         "帳戶餘額"),
+            ("SOE:RESERVE_30D",        "30d reserve",                     "30 天准备金",                      "30 天準備金"),
+            ("SOE:LAST_PROFIT",        "Last profit/loss",                "上期盈亏",                         "上期盈虧"),
+            ("SOE:DAYS_IN_LOSS",       "Loss streak",                     "连续亏损",                         "連續虧損"),
+            ("SOE:PERIOD_UNIT",        "periods",                         "期",                               "期"),
+            ("SOE:SPECIAL_CLAUSE",     "Special policy",                  "特殊条款",                         "特殊條款"),
+            ("SOE:REPORT_NOTE",        "Note: Reports track cumulative totals from v0.1.",
+                                       "注：自 0.1 起报表为累计口径。",
+                                       "註：自 0.1 起報表為累計口徑。"),
+            ("SOE:SECTION_TITLE",      "State-Owned Enterprise",          "国有企业",                         "國營企業"),
+        };
+    }
+
+    public static class Localization
+    {
+        public static void Register(Settings settings)
+        {
+            LocalizationManager manager = GameManager.instance?.localizationManager;
+            if (manager == null) return;
+
+            TryAdd(manager, "en-US", new SoeLocaleSource(SoeLocaleLang.En, settings));
+            TryAdd(manager, "zh-HANS", new SoeLocaleSource(SoeLocaleLang.ZhHans, settings));
+            TryAdd(manager, "zh-HANT", new SoeLocaleSource(SoeLocaleLang.ZhHant, settings));
+        }
+
+        private static void TryAdd(LocalizationManager manager, string localeId, IDictionarySource source)
+        {
+            try
+            {
+                manager.AddSource(localeId, source);
+            }
+            catch
+            {
+                // 本地化失败不影响模组运行
+            }
+        }
+    }
+}

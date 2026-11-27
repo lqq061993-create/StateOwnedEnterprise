@@ -1,0 +1,342 @@
+using System;
+using StateOwnedEnterprise.Logic;
+
+namespace StateOwnedEnterprise.Tests
+{
+    /// <summary>
+    /// 纯逻辑单测：不依赖游戏运行时，可直接用 csc 编译成 exe 运行。
+    /// 覆盖分批金额、欠付、保留金、比例换算、溢出保护、兜底档位。
+    /// </summary>
+    internal static class Program
+    {
+        private static int s_Passed;
+        private static int s_Failed;
+
+        private static void Check(bool condition, string name)
+        {
+            if (condition) { s_Passed++; }
+            else { s_Failed++; Console.WriteLine("  FAIL: " + name); }
+        }
+
+        private static void CheckEq(long actual, long expected, string name)
+        {
+            if (actual == expected) { s_Passed++; }
+            else { s_Failed++; Console.WriteLine($"  FAIL: {name} (expected {expected}, actual {actual})"); }
+        }
+
+        private static int Main()
+        {
+            Console.WriteLine("=== TransferMath ===");
+            TestTransferMath();
+            Console.WriteLine("=== DividendMath ===");
+            TestDividendMath();
+            Console.WriteLine("=== FormatMoney ===");
+            TestFormatMoney();
+
+            Console.WriteLine();
+            Console.WriteLine($"Passed: {s_Passed}   Failed: {s_Failed}");
+            return s_Failed == 0 ? 0 : 1;
+        }
+
+        private static void TestTransferMath()
+        {
+            // 分批：50 亿应拆成 3 片（19亿 + 19亿 + 12亿）
+            CheckEq(TransferMath.CountSteps(5_000_000_000L), 3, "5B -> 3 steps");
+            CheckEq(TransferMath.CountSteps(1_900_000_000L), 1, "1.9B -> 1 step");
+            CheckEq(TransferMath.CountSteps(1_900_000_001L), 2, "1.9B+1 -> 2 steps");
+            CheckEq(TransferMath.CountSteps(0L), 0, "0 -> 0 steps");
+            CheckEq(TransferMath.CountSteps(-5L), 0, "negative -> 0 steps");
+
+            CheckEq(TransferMath.StepAmount(5_000_000_000L, 0), 1_900_000_000L, "step0");
+            CheckEq(TransferMath.StepAmount(5_000_000_000L, 1), 1_900_000_000L, "step1");
+            CheckEq(TransferMath.StepAmount(5_000_000_000L, 2), 1_200_000_000L, "step2");
+            CheckEq(TransferMath.StepAmount(5_000_000_000L, 3), 0L, "step3 exhausted");
+
+            // 钳制
+            CheckEq(TransferMath.ClampDeposit(1000L, 500L), 500L, "deposit clamped by city money");
+            CheckEq(TransferMath.ClampDeposit(-1L, 500L), 0L, "deposit negative");
+            CheckEq(TransferMath.ClampWithdraw(1000L, 500L), 500L, "withdraw clamped by treasury");
+            CheckEq(TransferMath.ClampWithdraw(100L, 500L), 100L, "withdraw within balance");
+
+            // 溢出
+            Check(TransferMath.WouldOverflow(long.MaxValue, 1L), "overflow detect");
+            Check(!TransferMath.WouldOverflow(long.MaxValue - 10L, 10L), "no overflow at boundary");
+            Check(TransferMath.TryAdd(long.MaxValue, 1L, out long r1) == false, "TryAdd refuses overflow");
+            CheckEq(r1, long.MaxValue, "TryAdd leaves original on overflow");
+            Check(TransferMath.TryAdd(100L, 200L, out long r2), "TryAdd ok");
+            CheckEq(r2, 300L, "TryAdd result");
+        }
+
+        private static void TestDividendMath()
+        {
+            // 上缴比例
+            CheckEq(DividendMath.ComputeRemit(1000L, 60), 600L, "60% of 1000");
+            CheckEq(DividendMath.ComputeRemit(0L, 60), 0L, "profit 0");
+            CheckEq(DividendMath.ComputeRemit(-100L, 60), 0L, "loss -> no remit");
+            CheckEq(DividendMath.ComputeRemit(1000L, 0), 0L, "0% rate");
+            CheckEq(DividendMath.ComputeRemit(1000L, 100), 1000L, "100% rate");
+            CheckEq(DividendMath.ComputeRemit(1000L, 200), 1000L, "rate clamps to 100");
+
+            // 保留金：上月工资 1000，单周期成本 100，一天 128 周期 → 日成本 12800，30 天 384000 + 1000
+            long reserve = DividendMath.ComputeReserve(1000L, 100L, 128);
+            CheckEq(reserve, 1000L + 128L * 100L * 30L, "reserve = wage + 30d cost");
+
+            // 可提取
+            CheckEq(DividendMath.ComputeMaxWithdraw(500_000L, 385_000L), 115_000L, "max withdraw");
+            CheckEq(DividendMath.ComputeMaxWithdraw(300_000L, 385_000L), 0L, "below reserve -> 0");
+            CheckEq(DividendMath.ComputeMaxWithdraw(-5L, 0L), 0L, "negative balance");
+
+            // 补贴需求
+            CheckEq(DividendMath.ComputeSubsidyNeed(-500L, 100L), 600L, "need = loss + arrears");
+            CheckEq(DividendMath.ComputeSubsidyNeed(500L, 100L), 100L, "profit but arrears remain");
+            CheckEq(DividendMath.ComputeSubsidyNeed(0L, 0L), 0L, "nothing needed");
+
+            // 补贴分摊
+            DividendMath.SplitSubsidy(1000L, 400L, out long paid, out long carried);
+            CheckEq(paid, 400L, "paid = available");
+            CheckEq(carried, 600L, "carried = shortfall");
+
+            DividendMath.SplitSubsidy(1000L, 5000L, out paid, out carried);
+            CheckEq(paid, 1000L, "fully paid");
+            CheckEq(carried, 0L, "no arrears when covered");
+
+            // 兜底档位
+            Check(DividendMath.EvaluateLossTier(0, 30) == LossTier.None, "tier none");
+            Check(DividendMath.EvaluateLossTier(3, 30) == LossTier.CutWage, "tier cut wage");
+            Check(DividendMath.EvaluateLossTier(10, 30) == LossTier.CutProduction, "tier cut production");
+            Check(DividendMath.EvaluateLossTier(40, 30) == LossTier.Alert, "tier alert");
+
+            // 工资/产量降档
+            CheckEq(DividendMath.StepWageDown(10000, true), 9500, "wage -500");
+            CheckEq(DividendMath.StepWageDown(5000, true), 5000, "wage floor");
+            CheckEq(DividendMath.StepWageDown(10000, false), 10000, "wage frozen when auto off");
+            CheckEq(DividendMath.StepWageUp(9800, 10000), 10000, "wage up clamps to target");
+            CheckEq(DividendMath.StepProductionDown(100, true), 90, "prod -10");
+            CheckEq(DividendMath.StepProductionDown(50, true), 50, "prod floor");
+            CheckEq(DividendMath.StepProductionUp(90, 100), 100, "prod up clamps");
+
+            // 帧→日（含 262,144 帧/日对齐）
+            CheckEq(DividendMath.FrameToDay(0, 128, 128), 0u, "frame 0 -> day 0");
+            CheckEq(DividendMath.FrameToDay(16383, 128, 128), 0u, "frame 16383 -> day 0");
+            CheckEq(DividendMath.FrameToDay(16384, 128, 128), 1u, "frame 16384 -> day 1");
+            CheckEq(DividendMath.FrameToDay(0, 1, 262144), 0u, "262144 clock: frame 0 -> day 0");
+            CheckEq(DividendMath.FrameToDay(262143, 1, 262144), 0u, "262144 clock: frame 262143 -> day 0");
+            CheckEq(DividendMath.FrameToDay(262144, 1, 262144), 1u, "262144 clock: frame 262144 -> day 1");
+            CheckEq(DividendMath.FrameToDay(524288, 1, 262144), 2u, "262144 clock: frame 524288 -> day 2");
+
+            // ComputeMonthlyReserve
+            CheckEq(DividendMath.ComputeMonthlyReserve(50_000L, 30_000L), 50_000L, "monthly reserve picks wage when higher");
+            CheckEq(DividendMath.ComputeMonthlyReserve(30_000L, 80_000L), 80_000L, "monthly reserve picks cost when higher");
+            CheckEq(DividendMath.ComputeMonthlyReserve(-100L, -200L), 0L, "monthly reserve clamps negatives to 0");
+            CheckEq(DividendMath.ComputeMonthlyReserve(-100L, 500L), 500L, "monthly reserve handles negative wage");
+
+            TestSettlePeriod();
+        }
+
+        private static void TestSettlePeriod()
+        {
+            // 1. 盈利 + 自动上缴：准备金受保护，超出部分按比例上缴，不记欠付，并恢复工资/产量
+            long bal = 100_000L;
+            long arr = 0L;
+            ushort lossDays = 5;
+            ushort wageMul = 9000;
+            byte prod = 80;
+            long treasury = 50_000L;
+            long pending = 0L;
+            DividendMath.SettlePeriod(
+                profit: 20_000L, dividendRate: 60,
+                lastMonthWage: 40_000L, lastPeriodCost: 80_000L,
+                autoRemit: true, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out long remitted, out long paidSub, out long arrDelta, out long absorbed);
+            // bal = 100k + 20k = 120k; reserve = 80k; avail = 40k; due = 12k -> remit = 12k
+            CheckEq(remitted, 12_000L, "profit autoRemit: remitted");
+            CheckEq(bal, 108_000L, "profit autoRemit: balance");
+            CheckEq(treasury, 62_000L, "profit autoRemit: treasury");
+            CheckEq(pending, 0L, "profit autoRemit: pending unchanged");
+            CheckEq(arr, 0L, "profit autoRemit: no arrears");
+            CheckEq(lossDays, 0, "profit resets lossDays");
+            CheckEq(wageMul, 9500, "profit steps wage up");
+            CheckEq(prod, 90, "profit steps prod up");
+            CheckEq(paidSub, 0L, "profit: no subsidy");
+            CheckEq(arrDelta, 0L, "profit: arrearsDelta 0");
+            CheckEq(absorbed, 0L, "profit: absorbed 0");
+
+            // 2. 盈利 + 准备金保护截留：差额不记欠付；autoRemit=false 进 pendingRemit
+            bal = 70_000L; arr = 0L; lossDays = 0; wageMul = 10000; prod = 100;
+            treasury = 50_000L; pending = 1_000L;
+            DividendMath.SettlePeriod(
+                profit: 20_000L, dividendRate: 60,
+                lastMonthWage: 50_000L, lastPeriodCost: 85_000L,
+                autoRemit: false, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            // bal = 70k + 20k = 90k; reserve = 85k; avail = 5k; due = 12k -> actualRemit = 5k
+            CheckEq(remitted, 5_000L, "reserve clamp: actualRemit = avail");
+            CheckEq(bal, 85_000L, "reserve clamp: reserve preserved");
+            CheckEq(pending, 6_000L, "manual remit: goes to pendingRemit");
+            CheckEq(treasury, 50_000L, "manual remit: treasury unchanged");
+            CheckEq(arr, 0L, "reserve clamp: shortfall NOT recorded as arrears");
+
+            // 3. 盈利优先偿还历史欠付
+            bal = 10_000L; arr = 15_000L; lossDays = 2; wageMul = 10000; prod = 100;
+            treasury = 50_000L; pending = 0L;
+            DividendMath.SettlePeriod(
+                profit: 20_000L, dividendRate: 60,
+                lastMonthWage: 10_000L, lastPeriodCost: 10_000L,
+                autoRemit: true, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            // bal = 10k + 20k = 30k; repay 15k -> bal = 15k, arr = 0; reserve = 10k, avail = 5k, due = 12k -> remit = 5k
+            CheckEq(arr, 0L, "repay historical arrears");
+            CheckEq(arrDelta, -15_000L, "arrearsDelta negative on repayment");
+            CheckEq(remitted, 5_000L, "remit after repay and reserve");
+            CheckEq(bal, 10_000L, "balance left at reserve");
+
+            // 4. 自动上缴国库溢出保护：退回企业余额，不丢钱
+            bal = 100_000L; arr = 0L; lossDays = 0; wageMul = 10000; prod = 100;
+            treasury = long.MaxValue - 10L; pending = 0L;
+            DividendMath.SettlePeriod(
+                profit: 1_000L, dividendRate: 60,
+                lastMonthWage: 0L, lastPeriodCost: 0L,
+                autoRemit: true, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            CheckEq(remitted, 0L, "overflow autoRemit: remitted = 0");
+            CheckEq(bal, 101_000L, "overflow autoRemit: money stays in balance");
+            CheckEq(treasury, long.MaxValue - 10L, "overflow autoRemit: treasury untouched");
+
+            // 5. 持平：清零亏损计数，不操作资金
+            bal = 50_000L; arr = 500L; lossDays = 4; treasury = 20_000L; pending = 0L;
+            DividendMath.SettlePeriod(
+                profit: 0L, dividendRate: 60,
+                lastMonthWage: 10_000L, lastPeriodCost: 10_000L,
+                autoRemit: true, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            CheckEq(lossDays, 0, "breakeven resets lossDays");
+            CheckEq(bal, 50_000L, "breakeven: balance unchanged");
+            CheckEq(treasury, 20_000L, "breakeven: treasury unchanged");
+
+            // 6. 亏损：先用超出准备金的可动用余额吸收，剩余净亏损由国库自动补亏（不虚增余额）
+            bal = 100_000L; arr = 1_000L; lossDays = 7; wageMul = 10000; prod = 100;
+            treasury = 50_000L; pending = 0L;
+            DividendMath.SettlePeriod(
+                profit: -30_000L, dividendRate: 60,
+                lastMonthWage: 80_000L, lastPeriodCost: 70_000L,
+                autoRemit: true, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            // reserve = 80k, avail = 20k -> absorbed = 20k, bal = 80k; netLoss = 10k; need = 10k + 1k = 11k
+            CheckEq(lossDays, 8, "loss increments lossDays");
+            CheckEq(absorbed, 20_000L, "loss absorbed by balance above reserve");
+            CheckEq(bal, 80_000L, "loss does not breach reserve and subsidy does not inflate balance");
+            CheckEq(paidSub, 11_000L, "treasury covers netLoss + arrears");
+            CheckEq(treasury, 39_000L, "treasury deducted");
+            CheckEq(arr, 0L, "arrears cleared by subsidy");
+            CheckEq(arrDelta, -1_000L, "arrearsDelta reflects cleared arrears");
+            CheckEq(wageMul, 9500, "loss day 8 cuts wage");
+            CheckEq(prod, 90, "loss day 8 cuts production");
+
+            // 7. 亏损 + 国库不足 / 关闭自动补亏
+            bal = 50_000L; arr = 0L; lossDays = 0; wageMul = 10000; prod = 100;
+            treasury = 3_000L; pending = 0L;
+            DividendMath.SettlePeriod(
+                profit: -10_000L, dividendRate: 60,
+                lastMonthWage: 50_000L, lastPeriodCost: 50_000L,
+                autoRemit: true, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            CheckEq(absorbed, 0L, "loss at reserve: absorbed 0");
+            CheckEq(paidSub, 3_000L, "partial subsidy from treasury");
+            CheckEq(treasury, 0L, "treasury drained to 0");
+            CheckEq(arr, 7_000L, "shortfall carried to arrears");
+            CheckEq(arrDelta, 7_000L, "arrearsDelta positive");
+            CheckEq(wageMul, 9500, "loss day 1 cuts wage");
+            CheckEq(prod, 100, "loss day 1 does not cut prod");
+
+            // 关闭自动补亏 + long.MinValue 边界
+            bal = 0L; arr = 0L; lossDays = 0; treasury = 100_000L;
+            DividendMath.SettlePeriod(
+                profit: long.MinValue, dividendRate: 60,
+                lastMonthWage: 0L, lastPeriodCost: 0L,
+                autoRemit: false, autoSubsidy: false,
+                allowAutoCutWage: false, allowAutoCutProd: false,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            CheckEq(paidSub, 0L, "autoSubsidy off: paid 0");
+            CheckEq(arr, long.MaxValue, "long.MinValue loss clamped to MaxValue");
+            CheckEq(treasury, 100_000L, "autoSubsidy off: treasury untouched");
+
+            // 8. 手动上缴时 pendingRemit 溢出保护：退回企业余额，不丢钱
+            bal = 100_000L; arr = 0L; lossDays = 0; wageMul = 10000; prod = 100;
+            treasury = 0L; pending = long.MaxValue - 10L;
+            DividendMath.SettlePeriod(
+                profit: 1_000L, dividendRate: 60,
+                lastMonthWage: 0L, lastPeriodCost: 0L,
+                autoRemit: false, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            CheckEq(remitted, 0L, "overflow pendingRemit: remitted = 0");
+            CheckEq(bal, 101_000L, "overflow pendingRemit: money stays in balance");
+            CheckEq(pending, long.MaxValue - 10L, "overflow pendingRemit: pending untouched");
+
+            // 9. daysInLoss == ushort.MaxValue 饱和与 Alert 档位降档
+            bal = 0L; arr = 0L; lossDays = ushort.MaxValue; wageMul = 6000; prod = 70;
+            treasury = 0L; pending = 0L;
+            DividendMath.SettlePeriod(
+                profit: -1_000L, dividendRate: 60,
+                lastMonthWage: 0L, lastPeriodCost: 0L,
+                autoRemit: false, autoSubsidy: false,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref bal, ref arr, ref lossDays, ref wageMul, ref prod,
+                ref treasury, ref pending,
+                out remitted, out paidSub, out arrDelta, out absorbed);
+            CheckEq(lossDays, ushort.MaxValue, "daysInLoss saturates at ushort.MaxValue");
+            CheckEq(wageMul, 5500, "Alert tier still steps wage down");
+            CheckEq(prod, 60, "Alert tier still steps production down");
+        }
+
+        private static void TestFormatMoney()
+        {
+            CheckEqStr(TransferMath.FormatMoney(500L), "500", "small");
+            CheckEqStr(TransferMath.FormatMoney(15_000L), "1.5万", "wan");
+            CheckEqStr(TransferMath.FormatMoney(150_000_000L), "1.5亿", "yi");
+            CheckEqStr(TransferMath.FormatMoney(1_500_000_000_000L), "1.5万亿", "wanyi");
+            CheckEqStr(TransferMath.FormatMoney(-15_000L), "-1.5万", "negative");
+        }
+
+        private static void CheckEqStr(string actual, string expected, string name)
+        {
+            if (actual == expected) { s_Passed++; }
+            else { s_Failed++; Console.WriteLine($"  FAIL: {name} (expected '{expected}', actual '{actual}')"); }
+        }
+    }
+}

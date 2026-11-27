@@ -1,0 +1,9 @@
+{
+  "id": "StateOwnedEnterprise",
+  "displayName": "国有企业 · State-Owned Enterprise",
+  "author": "大肥鱼 × 八股鱼",
+  "version": "0.1.0",
+  "description": "Add a national treasury that exchanges 1:1 with city funds, convert any operating company into a state-owned enterprise, and let its profit and loss flow through a per-enterprise account into the treasury.\n\nKey Features\n- Treasury: an Int64 ledger with unlimited practical capacity (the vanilla wallet is a 32-bit value hard-clamped to +/-2 billion). Deposits and withdrawals are exact 1:1 and automatically split into legal batches when a single request exceeds the per-frame transfer limit.\n- State-owned enterprises: convert any operating company (industrial, commercial, office, extractor, storage, service) and revert it at any time. Every enterprise keeps its own account; monthly profit is remitted at a configurable rate and losses are covered from the treasury.\n- Loss handling: arrears are recorded rather than silently deleted, wages and output are stepped down automatically, and the enterprise is never force-closed.\n- Locked 30-day reserve: withdrawals always keep one month of wages plus operating cost in the account. This protection cannot be disabled.\n- Reporting: lifetime remitted, lifetime subsidy, per-enterprise balance, arrears and violation state.\n\nNotes\n- Depositing treasury money back into city funds is a net injection into the vanilla economy. Automatic remittance is therefore off by default; enable it explicitly if you want the treasury to feed the city.\n- Enterprise settlement reads vanilla monthly statistics. Statistics are recomputed each period rather than accumulated, so the mod never derives its numbers from deltas.",
+  "isCodeMod": true,
+  "dependencies": []
+}
