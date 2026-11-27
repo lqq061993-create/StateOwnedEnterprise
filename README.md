@@ -1,7 +1,7 @@
 # 国有企业 · State-Owned Enterprise
 
 > Cities: Skylines II 模组 ｜ 目标构建 `1.6.4f1`（MVID `46198354D4F94D23BF327E3C085D8B92`）  
-> 版本 `0.1.1` ｜ 作者：大肥鱼 × 八股鱼
+> 版本 `0.1.2` ｜ 作者：大肥鱼 × 八股鱼
 
 ---
 
@@ -91,6 +91,10 @@ pwsh -File tests/verify_cecil.ps1
 Push-Location ui
 .\node_modules\.bin\tsc --noEmit
 Pop-Location
+
+# 构建 UI 后，用本机游戏的实际导出表离线检查公司面板
+$gameUi = Join-Path $env:CSII_GAMEPATH 'Cities2_Data\Content\Game\UI\index.js'
+node ui/tools/verify-selected-section.cjs $gameUi
 ```
 
 ---

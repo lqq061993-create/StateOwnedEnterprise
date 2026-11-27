@@ -531,14 +531,14 @@ declare module "cs2/ui" {
   	tooltip?: ReactNode;
   	disableFocus?: boolean;
   }
-  export const InfoSection: ({ focusKey, tooltip, disableFocus, className, children }: PropsWithChildren<InfoSectionProps>) => JSX.Element;
+  export const PanelSection: ({ focusKey, tooltip, disableFocus, className, children }: PropsWithChildren<InfoSectionProps>) => JSX.Element;
   export interface InfoSectionFoldoutProps extends InfoSectionProps {
   	header?: ReactNode;
   	initialExpanded?: boolean;
   	expandFromContent?: boolean;
   	onToggleExpanded?: (expanded: boolean) => void;
   }
-  export const InfoSectionFoldout: ({ header, initialExpanded, expandFromContent, focusKey, tooltip, disableFocus, className, onToggleExpanded, children }: PropsWithChildren<InfoSectionFoldoutProps>) => JSX.Element;
+  export const PanelFoldout: ({ header, initialExpanded, expandFromContent, focusKey, tooltip, disableFocus, className, onToggleExpanded, children }: PropsWithChildren<InfoSectionFoldoutProps>) => JSX.Element;
   export interface InfoRowProps extends ClassProps {
   	icon?: string;
   	left?: ReactNode;
@@ -553,7 +553,7 @@ declare module "cs2/ui" {
   	noShrinkRight?: boolean;
   	justifyLeft?: boolean;
   }
-  export const InfoRow: ({ icon, left, center, right, tooltip, link, uppercase, subRow, subRowDimmed, disableFocus, className, noShrinkRight, justifyLeft }: InfoRowProps) => JSX.Element;
+  export const PanelSectionRow: ({ icon, left, center, right, tooltip, link, uppercase, subRow, subRowDimmed, disableFocus, className, noShrinkRight, justifyLeft }: InfoRowProps) => JSX.Element;
   export interface SimplePanelProps extends PanelProps {
   	draggable?: false | undefined;
   }
@@ -706,9 +706,6 @@ declare module "cs2/ui" {
   export {
   	ButtonProps$1 as ButtonProps,
   	DropdownItem$1 as DropdownItem,
-  	InfoRow as PanelSectionRow,
-  	InfoSection as PanelSection,
-  	InfoSectionFoldout as PanelFoldout,
   	PanelProps$1 as PanelProps,
   	UITriggeredConfirmationDialog as ConfirmationDialog,
   };

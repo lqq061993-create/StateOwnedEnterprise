@@ -1,7 +1,7 @@
 import React from "react";
 import { trigger } from "cs2/api";
 import { useLocalization } from "cs2/l10n";
-import { Button, InfoRow, InfoSection } from "cs2/ui";
+import { Button, PanelSection, PanelSectionRow } from "cs2/ui";
 import { Entity } from "cs2/utils";
 import { formatMoney } from "./soe-bindings";
 
@@ -26,9 +26,12 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
     const { translate } = useLocalization();
     const t = (id: string, fallback: string) => translate(id) ?? fallback;
 
+    // Keep the game's selection panel renderable if its UI API changes.
+    if (!Button || !PanelSection || !PanelSectionRow) return null;
+
     return (
-        <InfoSection disableFocus>
-            <InfoRow
+        <PanelSection disableFocus>
+            <PanelSectionRow
                 left={t("SOE:SECTION_TITLE", "State-Owned Enterprise")}
                 right={
                     props.isOwned
@@ -39,30 +42,30 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
             />
             {props.isOwned && (
                 <>
-                    <InfoRow
+                    <PanelSectionRow
                         left={t("SOE:ACCOUNT_BALANCE", "Account balance")}
                         right={formatMoney(props.balance)}
                         subRow
                     />
-                    <InfoRow
+                    <PanelSectionRow
                         left={t("SOE:RESERVE_30D", "30d reserve")}
                         right={formatMoney(props.reserve)}
                         subRow
                     />
-                    <InfoRow
+                    <PanelSectionRow
                         left={t("SOE:DIVIDEND_RATE", "Dividend rate")}
                         right={`${props.dividendRate}%`}
                         subRow
                     />
                     {props.arrears !== "0" && (
-                        <InfoRow
+                        <PanelSectionRow
                             left={t("SOE:ARREARS", "Arrears")}
                             right={formatMoney(props.arrears)}
                             subRow
                         />
                     )}
                     {props.daysInLoss > 0 && (
-                        <InfoRow
+                        <PanelSectionRow
                             left={t("SOE:DAYS_IN_LOSS", "Loss streak")}
                             right={`${props.daysInLoss} ${t("SOE:PERIOD_UNIT", "periods")}`}
                             subRow
@@ -70,7 +73,7 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
                     )}
                 </>
             )}
-            <InfoRow
+            <PanelSectionRow
                 right={
                     props.isOwned ? (
                         <Button
@@ -89,6 +92,6 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
                     ) : null
                 }
             />
-        </InfoSection>
+        </PanelSection>
     );
 };

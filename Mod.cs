@@ -10,7 +10,7 @@ namespace StateOwnedEnterprise
     public sealed class Mod : IMod
     {
         public const string ModName = "StateOwnedEnterprise";
-        public const string ModVersion = "0.1.1";
+        public const string ModVersion = "0.1.2";
 
         /// <summary>已核对的游戏构建。</summary>
         public const string TargetGameVersion = "1.6.4f1";

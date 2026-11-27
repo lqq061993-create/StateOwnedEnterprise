@@ -2,7 +2,7 @@
   "id": "StateOwnedEnterprise",
   "displayName": "国有企业 · State-Owned Enterprise",
   "author": "大肥鱼 × 八股鱼",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Exchange city funds 1:1 with an Int64 treasury and give operating companies their own state-owned enterprise accounts.\n\n- Treasury: deposit or withdraw in batches up to the vanilla wallet limit. The panel displays exact amounts.\n- Settlement: use vanilla profit and cost estimates once per simulated day. Apply a configurable dividend rate and cover losses or record arrears.\n- Operating reserve: retain one period of operating costs, including wages and utility charges, before paying arrears or remitting dividends.\n- Reporting: inspect account balances, arrears, remittances and subsidies. Wage and production indicators describe the mod's ledger policy.\n\nAuto remittance is off by default. Withdrawing remitted profits into city funds adds money to the vanilla economy.",
   "isCodeMod": true,
   "dependencies": []
