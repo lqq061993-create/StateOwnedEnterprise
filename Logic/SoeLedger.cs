@@ -1,3 +1,4 @@
+using Game.Simulation;
 using Unity.Entities;
 
 namespace StateOwnedEnterprise
@@ -30,7 +31,7 @@ namespace StateOwnedEnterprise
 
             buffer.Add(new SoeLedgerEntry
             {
-                m_Day = SoeClock.CurrentDay,
+                m_Day = SoeClock.GetCurrentDay(em.World),
                 m_Kind = kind,
                 m_Scope = scope,
                 m_Building = building,
@@ -41,18 +42,14 @@ namespace StateOwnedEnterprise
     }
 
     /// <summary>
-    /// 共享的游戏日时钟。由 SoeEconomySystem 每帧刷新，供其它系统与流水读取。
+    /// 使用当前世界的模拟帧，暂停和读档后的操作也能得到正确的日期。
     /// 与 CS2 原版 TimeSystem.kTicksPerDay = 262144 对齐：1 游戏日/月 = 262,144 帧。
     /// </summary>
     public static class SoeClock
     {
-        /// <summary>每日结算周期数（与原版 TimeSystem.kTicksPerDay 对齐，每日 1 次）。</summary>
-        public const int PeriodsPerDay = 1;
+        public static uint DayAtFrame(uint frame) => frame / TimeSystem.kTicksPerDay;
 
-        /// <summary>单周期帧数（TimeSystem.kTicksPerDay = 262144）。</summary>
-        public const int FramesPerPeriod = 262144;
-
-        /// <summary>当前游戏日序号，由 SoeEconomySystem 每帧写入。</summary>
-        public static uint CurrentDay;
+        public static uint GetCurrentDay(World world) =>
+            DayAtFrame(world.GetExistingSystemManaged<SimulationSystem>()?.frameIndex ?? 0u);
     }
 }

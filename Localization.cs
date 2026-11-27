@@ -53,10 +53,10 @@ namespace StateOwnedEnterprise
                     "新轉為國營的企業每月盈餘預設上繳比例（0-100%）。");
 
                 AddSettingOption(list, nameof(Settings.DefaultWageMultiplierPercent),
-                    "Target wage multiplier", "目标工资倍率", "目標工資倍率",
-                    "Target wage multiplier (%) restored during profitable periods and applied to new SOEs.",
-                    "新国企默认工资倍率，并在盈利恢复期逐步回升至此目标值。",
-                    "新國營企業預設工資倍率，並在盈餘恢復期逐步回升至此目標值。");
+                    "Target ledger wage multiplier", "账面工资目标倍率", "帳面工資目標倍率",
+                    "Initial wage indicator for new enterprises. The ledger moves it toward this value during profitable periods.",
+                    "新国企的工资指标初始值，盈利后逐步恢复至此值。",
+                    "新國營企業的工資指標初始值，盈餘後逐步恢復至此值。");
 
                 AddSettingOption(list, nameof(Settings.AutoRemit),
                     "Auto remit to treasury", "自动上缴国库", "自動上繳國庫",
@@ -161,6 +161,9 @@ namespace StateOwnedEnterprise
             ("SOE:DEPOSIT",            "Deposit",                         "存入",                             "存入"),
             ("SOE:WITHDRAW",           "Withdraw",                        "取出",                             "取出"),
             ("SOE:AMOUNT",             "Amount",                          "金额",                             "金額"),
+            ("SOE:INVALID_AMOUNT",     "Enter a whole number from 1 to 9,223,372,036,854,775,807.",
+                                       "请输入 1 到 9,223,372,036,854,775,807 之间的整数。",
+                                       "請輸入 1 到 9,223,372,036,854,775,807 之間的整數。"),
             ("SOE:ALL",                "All",                             "全部",                             "全部"),
             ("SOE:ALL_CITY",           "All city",                        "全部城市",                         "全部城市"),
             ("SOE:ALL_TREASURY",       "All treasury",                    "全部国库",                         "全部國庫"),
@@ -187,8 +190,9 @@ namespace StateOwnedEnterprise
             ("SOE:AUTO_REMIT",         "Auto remit (off by default)",     "自动上缴（默认关闭）",             "自動上繳（預設關閉）"),
             ("SOE:AUTO_SUBSIDY",       "Auto subsidy",                    "自动补亏",                         "自動補虧"),
             ("SOE:DIVIDEND_RATE",      "Dividend rate",                   "上缴比例",                         "上繳比例"),
-            ("SOE:WAGE_MULTIPLIER",    "Wage multiplier",                 "工资倍率",                         "工資倍率"),
-            ("SOE:PROD_INTENSITY",     "Production intensity",            "生产强度",                         "生產強度"),
+            ("SOE:WAGE_MULTIPLIER",    "Ledger wage multiplier",          "账面工资倍率",                     "帳面工資倍率"),
+            ("SOE:PROD_INTENSITY",     "Ledger production intensity",     "账面生产强度",                     "帳面生產強度"),
+            ("SOE:LOSS_ALERT",         "prolonged loss",                  "持续亏损",                         "持續虧損"),
             ("SOE:LOSS_TOLERANCE",     "Loss tolerance (days)",           "亏损容忍期（天）",                 "虧損容忍期（天）"),
             ("SOE:RESERVE_HINT",       "30-day reserve is locked",        "30 天运营资金已锁定",              "30 天營運資金已鎖定"),
             ("SOE:ARREARS",            "Arrears",                         "欠付",                             "欠付"),
@@ -198,7 +202,7 @@ namespace StateOwnedEnterprise
             ("SOE:LIFETIME_OUT",       "Total withdrawn",                 "累计取出",                         "累計取出"),
             ("SOE:TOTAL_ASSETS",       "Total enterprise assets",         "国企总资产",                       "國企總資產"),
             ("SOE:COMPANY_COUNT",      "Enterprise count",                "国企数量",                         "國企數量"),
-            ("SOE:IRON_RICE_BOWL",     "Job guarantee",                   "铁饭碗",                           "鐵飯碗"),
+            ("SOE:IRON_RICE_BOWL",     "Job guarantee flag",              "岗位保障标记",                     "職位保障標記"),
             ("SOE:UNLIMITED_REFUSED",  "Unlimited money: transfers off",  "无限资金模式：互换已禁用",         "無限資金模式：互換已停用"),
             ("SOE:EMPTY_STATE",        "No state-owned enterprises yet. Select an operating building to nationalize it.",
                                        "还没有国有企业。选中一栋经营性建筑后可从建筑面板或上方卡片转换。",

@@ -11,7 +11,7 @@ namespace StateOwnedEnterprise
     /// 引用方向（反编译 Game.dll 核实）：
     ///   Game.Buildings.PropertyRenter { Entity m_Property; Int32 m_Rent; } —— 挂在**公司/住户实体**上，
     ///   m_Property 指向建筑。建筑侧靠 DynamicBuffer&lt;Game.Buildings.Renter&gt; 反查（RenterJob 里 m_Renters + AddRenter）。
-    /// 所以「找公司」必须遍历公司实体，不能从建筑瞎猜。
+    /// 建筑查找只检查租户列表，并验证租约是否仍指向该建筑。
     /// </summary>
     public static class SoeCompanyLookup
     {
@@ -30,6 +30,7 @@ namespace StateOwnedEnterprise
                 Entity renter = renters[i].m_Renter;
                 if (renter == Entity.Null || !em.Exists(renter) || em.HasComponent<Deleted>(renter)) continue;
                 if (!em.HasComponent<CompanyData>(renter)) continue;
+                if (!em.HasComponent<CompanyStatisticData>(renter)) continue;
                 if (!em.HasComponent<PropertyRenter>(renter)) continue;
 
                 PropertyRenter pr = em.GetComponentData<PropertyRenter>(renter);
@@ -49,7 +50,15 @@ namespace StateOwnedEnterprise
             PropertyRenter pr = em.GetComponentData<PropertyRenter>(company);
             Entity building = pr.m_Property;
             if (building == Entity.Null || !em.Exists(building) || em.HasComponent<Deleted>(building)) return Entity.Null;
-            return building;
+            if (!em.HasBuffer<Renter>(building)) return Entity.Null;
+
+            // Eviction can remove the renter before the company-side lease is cleared.
+            DynamicBuffer<Renter> renters = em.GetBuffer<Renter>(building, true);
+            for (int i = 0; i < renters.Length; i++)
+            {
+                if (renters[i].m_Renter == company) return building;
+            }
+            return Entity.Null;
         }
 
         /// <summary>
@@ -72,6 +81,27 @@ namespace StateOwnedEnterprise
 
             building = b;
             return true;
+        }
+
+        internal static void EnsureCompanyTag(EntityManager em, Entity company, Entity building)
+        {
+            if (!em.HasComponent<SoeCompanyTag>(company))
+            {
+                em.AddComponentData(company, SoeCompanyTag.CreateDefault(building));
+            }
+            else if (em.GetComponentData<SoeCompanyTag>(company).m_Building != building)
+            {
+                em.SetComponentData(company, SoeCompanyTag.CreateDefault(building));
+            }
+        }
+
+        internal static void ClearCompanyTag(EntityManager em, Entity company, Entity building)
+        {
+            if (company != Entity.Null && em.Exists(company) && em.HasComponent<SoeCompanyTag>(company)
+                && em.GetComponentData<SoeCompanyTag>(company).m_Building == building)
+            {
+                em.RemoveComponent<SoeCompanyTag>(company);
+            }
         }
     }
 }

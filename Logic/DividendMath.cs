@@ -185,17 +185,14 @@ namespace StateOwnedEnterprise.Logic
             {
                 balance = SafeAdd(balance, profit);
 
-                if (arrears > 0L && balance > 0L)
-                {
-                    long repay = arrears < balance ? arrears : balance;
-                    balance -= repay;
-                    arrears -= repay;
-                }
-
-                long due = ComputeRemit(profit, dividendRate);
                 long reserve = ComputeMonthlyReserve(lastMonthWage, lastPeriodCost);
                 long avail = ComputeMaxWithdraw(balance, reserve);
-                long actualRemit = due < avail ? due : avail;
+                long repay = Math.Min(arrears, avail);
+                balance -= repay;
+                arrears -= repay;
+
+                long due = ComputeRemit(profit, dividendRate);
+                long actualRemit = Math.Min(due, avail - repay);
 
                 if (actualRemit > 0L)
                 {

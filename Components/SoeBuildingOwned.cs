@@ -1,4 +1,5 @@
 using Colossal.Serialization.Entities;
+using Game.Companies;
 using Unity.Entities;
 
 namespace StateOwnedEnterprise
@@ -11,7 +12,8 @@ namespace StateOwnedEnterprise
     /// 挂在公司实体上的状态会在实体被销毁时静默丢失。建筑实体的生命周期更长，
     /// 公司换了一茬，账本还在，新公司入驻后按 m_Company 重新绑定即可自愈。
     /// </summary>
-    public struct SoeBuildingOwned : IComponentData, ISerializable
+    // Keep the account on the entity until cleanup has moved its balance.
+    public struct SoeBuildingOwned : ICleanupComponentData, ISerializable
     {
         public byte m_Version;
 
@@ -33,7 +35,7 @@ namespace StateOwnedEnterprise
         /// <summary>最近一次统计周期的收入快照。</summary>
         public long m_LastPeriodIncome;
 
-        /// <summary>最近一次统计周期的成本快照（工资+房租+采购+税）。</summary>
+        /// <summary>最近一期的运营成本，包括工资、房租、采购、税和公用服务费。</summary>
         public long m_LastPeriodCost;
 
         /// <summary>上个月的工资支出，用于算 30 天保留金与薪酬倍率差额。</summary>
@@ -80,6 +82,16 @@ namespace StateOwnedEnterprise
         public void Set(int flag, bool value)
         {
             m_Flags = value ? (m_Flags | flag) : (m_Flags & ~flag);
+        }
+
+        internal void CaptureStatistics(CompanyStatisticData stat)
+        {
+            m_LastPeriodIncome = stat.m_Income;
+            m_LastMonthProfit = stat.m_Profit;
+            m_LastMonthWage = stat.m_WagePaid;
+            m_LastPeriodCost = (long)stat.m_WagePaid + stat.m_RentPaid + stat.m_CostBuyResource
+                + stat.m_TaxPaid + stat.m_ElectricityPaid + stat.m_WaterPaid
+                + stat.m_SewagePaid + stat.m_GarbagePaid;
         }
 
         public static SoeBuildingOwned CreateDefault(Entity company, uint day)

@@ -1,8 +1,6 @@
 using Game;
 using Game.Buildings;
-using Game.City;
 using Game.Common;
-using Game.Companies;
 using Game.Simulation;
 using StateOwnedEnterprise.Logic;
 using Unity.Collections;
@@ -12,17 +10,7 @@ using UnityEngine.Scripting;
 namespace StateOwnedEnterprise.Systems
 {
     /// <summary>
-    /// 国企数据的清理与自愈。
-    ///
-    /// 为什么必须存在（反编译核实）：原版 RemovedSystem 的 m_DeletedCompanies 查询是
-    /// CompanyNotifications + Deleted + Exclude&lt;Temp&gt;，它只处理带 CompanyNotifications 的
-    /// 已删除公司，**没有任何路径会调用我们的清理逻辑**。公司实体被直接销毁时，
-    /// 若不在这里兜住，账上的钱会静默消失。
-    ///
-    /// 三类职责：
-    /// 1. 建筑已删除但还挂着 SoeBuildingOwned → 余额并回国库并记流水。
-    /// 2. 建筑还在但 m_Company 已失效 → 按 PropertyRenter 反查重新绑定，失败则置 Null 等待入驻。
-    /// 3. 公司实体上的 SoeCompanyTag 指向的建筑已不存在 → 移除该标记。
+    /// 在存档和原版实体清理之前回收已拆除建筑的余额，并维护租户标记。
     /// </summary>
     [Preserve]
     public partial class SoeCleanupSystem : GameSystemBase
@@ -36,7 +24,11 @@ namespace StateOwnedEnterprise.Systems
         {
             base.OnCreate();
             m_CitySystem = World.GetOrCreateSystemManaged<CitySystem>();
-            m_OwnedQuery = GetEntityQuery(ComponentType.ReadWrite<SoeBuildingOwned>());
+            m_OwnedQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadWrite<SoeBuildingOwned>() },
+                Options = EntityQueryOptions.IncludeDisabledEntities,
+            });
             m_TagQuery = GetEntityQuery(ComponentType.ReadWrite<SoeCompanyTag>());
         }
 
@@ -44,100 +36,61 @@ namespace StateOwnedEnterprise.Systems
         protected override void OnUpdate()
         {
             Entity city = m_CitySystem.City;
-            if (city == Entity.Null || !EntityManager.HasComponent<SoeTreasury>(city)) return;
-
             EntityManager em = EntityManager;
+            if (city == Entity.Null || !em.Exists(city) || !em.HasComponent<SoeTreasury>(city)) return;
 
-            // --- 1 & 2: 处理建筑侧的权威记录 ---
+            RecoverDeferredBalances(em, city);
+
             using (NativeArray<Entity> ownedEntities = m_OwnedQuery.ToEntityArray(Allocator.Temp))
             {
                 for (int i = 0; i < ownedEntities.Length; i++)
                 {
                     Entity building = ownedEntities[i];
                     SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
-
-                    // 建筑本身已删除：余额并回国库
                     if (em.HasComponent<Deleted>(building) || !em.HasComponent<Building>(building))
                     {
-                        if (owned.m_Balance > 0L)
+                        if (owned.m_Balance > 0L && !TryRecoverBalance(em, city, building, owned.m_Balance))
                         {
-                            SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
-                            if (TransferMath.TryAdd(treasury.m_Balance, owned.m_Balance, out long newBalance))
-                            {
-                                treasury.m_Balance = newBalance;
-                                treasury.m_LifetimeRemitted = SafeAdd(treasury.m_LifetimeRemitted, owned.m_Balance);
-                                em.SetComponentData(city, treasury);
-                                SoeLedger.Append(em, city, SoeLedgerEntry.KindCleanup,
-                                    SoeLedgerEntry.ScopeTreasury, building, owned.m_Balance, newBalance);
-                            }
-                            else
-                            {
-                                Mod.Log?.Warn($"[SOE] cleanup skipped treasury merge for building {building.Index}: treasury overflow (balance={owned.m_Balance})");
-                            }
+                            DynamicBuffer<SoeRecoveryEntry> deferred = em.HasBuffer<SoeRecoveryEntry>(city)
+                                ? em.GetBuffer<SoeRecoveryEntry>(city)
+                                : em.AddBuffer<SoeRecoveryEntry>(city);
+                            deferred.Add(new SoeRecoveryEntry { m_Amount = owned.m_Balance });
+                            Mod.Log?.Warn($"[SOE] recovery deferred for building {building.Index}: treasury is full");
                         }
                         em.RemoveComponent<SoeBuildingOwned>(building);
+                        SoeCompanyLookup.ClearCompanyTag(em, owned.m_Company, building);
                         continue;
                     }
 
-                    // 建筑存在，检查公司绑定是否还有效（未删除且仍在租用该建筑）
                     Entity company = owned.m_Company;
-                    bool companyValid = company != Entity.Null
-                                        && em.Exists(company)
-                                        && !em.HasComponent<Deleted>(company)
-                                        && em.HasComponent<CompanyData>(company)
-                                        && em.HasComponent<PropertyRenter>(company)
-                                        && em.GetComponentData<PropertyRenter>(company).m_Property == building;
-
-                    if (!companyValid)
+                    if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity property)
+                        || property != building)
                     {
-                        if (company != Entity.Null && em.Exists(company) && em.HasComponent<SoeCompanyTag>(company))
+                        SoeCompanyLookup.ClearCompanyTag(em, company, building);
+                        company = SoeCompanyLookup.FindCompanyOfBuilding(em, building);
+                        if (company != owned.m_Company)
                         {
-                            SoeCompanyTag oldTag = em.GetComponentData<SoeCompanyTag>(company);
-                            if (oldTag.m_Building == building)
-                            {
-                                em.RemoveComponent<SoeCompanyTag>(company);
-                            }
+                            owned.m_Company = company;
+                            em.SetComponentData(building, owned);
                         }
+                    }
 
-                        Entity found = SoeCompanyLookup.FindCompanyOfBuilding(em, building);
-                        if (found != Entity.Null)
-                        {
-                            owned.m_Company = found;
-                            em.SetComponentData(building, owned);
-                            // 反向补一个 tag，保证双向一致
-                            if (!em.HasComponent<SoeCompanyTag>(found))
-                                em.AddComponentData(found, SoeCompanyTag.CreateDefault(building));
-                            else
-                            {
-                                SoeCompanyTag tag = em.GetComponentData<SoeCompanyTag>(found);
-                                tag.m_Building = building;
-                                em.SetComponentData(found, tag);
-                            }
-                        }
-                        else if (owned.m_Company != Entity.Null)
-                        {
-                            // 公司真的没了且暂时无新公司：清空指向，等待入驻，余额保留
-                            owned.m_Company = Entity.Null;
-                            em.SetComponentData(building, owned);
-                        }
+                    if (company != Entity.Null)
+                    {
+                        SoeCompanyLookup.EnsureCompanyTag(em, company, building);
                     }
                 }
             }
 
-            // --- 3: 处理公司侧的缓存标记 ---
             using (NativeArray<Entity> tagEntities = m_TagQuery.ToEntityArray(Allocator.Temp))
             {
                 for (int i = 0; i < tagEntities.Length; i++)
                 {
                     Entity company = tagEntities[i];
                     SoeCompanyTag tag = em.GetComponentData<SoeCompanyTag>(company);
-
-                    bool buildingValid = tag.m_Building != Entity.Null
-                                         && em.Exists(tag.m_Building)
-                                         && em.HasComponent<SoeBuildingOwned>(tag.m_Building)
-                                         && em.GetComponentData<SoeBuildingOwned>(tag.m_Building).m_Company == company;
-
-                    if (!buildingValid)
+                    if (tag.m_Building == Entity.Null || !em.Exists(tag.m_Building)
+                        || !em.HasComponent<SoeBuildingOwned>(tag.m_Building)
+                        || em.GetComponentData<SoeBuildingOwned>(tag.m_Building).m_Company != company)
                     {
                         em.RemoveComponent<SoeCompanyTag>(company);
                     }
@@ -145,9 +98,30 @@ namespace StateOwnedEnterprise.Systems
             }
         }
 
-        private static long SafeAdd(long a, long b)
+        private static void RecoverDeferredBalances(EntityManager em, Entity city)
         {
-            return TransferMath.TryAdd(a, b, out long r) ? r : long.MaxValue;
+            if (!em.HasBuffer<SoeRecoveryEntry>(city)) return;
+            DynamicBuffer<SoeRecoveryEntry> deferred = em.GetBuffer<SoeRecoveryEntry>(city);
+            for (int i = deferred.Length - 1; i >= 0; i--)
+            {
+                if (TryRecoverBalance(em, city, Entity.Null, deferred[i].m_Amount))
+                {
+                    deferred.RemoveAt(i);
+                }
+            }
+        }
+
+        private static bool TryRecoverBalance(EntityManager em, Entity city, Entity building, long amount)
+        {
+            SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
+            if (!TransferMath.TryAdd(treasury.m_Balance, amount, out long balance)) return false;
+
+            treasury.m_Balance = balance;
+            treasury.m_LifetimeRemitted = TransferMath.TryAdd(treasury.m_LifetimeRemitted, amount, out long remitted)
+                ? remitted : long.MaxValue;
+            em.SetComponentData(city, treasury);
+            SoeLedger.Append(em, city, SoeLedgerEntry.KindCleanup, SoeLedgerEntry.ScopeTreasury, building, amount, balance);
+            return true;
         }
     }
 }

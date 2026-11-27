@@ -44,15 +44,12 @@ namespace StateOwnedEnterprise.Systems
         {
             base.OnGamePreload(purpose, mode);
             m_LastProcessedDay = uint.MaxValue;
-            SoeClock.CurrentDay = 0u;
         }
 
         [Preserve]
         protected override void OnUpdate()
         {
-            uint frame = m_SimulationSystem.frameIndex;
-            uint day = DividendMath.FrameToDay(frame, SoeClock.PeriodsPerDay, SoeClock.FramesPerPeriod);
-            SoeClock.CurrentDay = day;
+            uint day = SoeClock.DayAtFrame(m_SimulationSystem.frameIndex);
 
             Entity city = m_CitySystem.City;
             if (city == Entity.Null || !EntityManager.HasComponent<SoeTreasury>(city)) return;
@@ -79,26 +76,18 @@ namespace StateOwnedEnterprise.Systems
                     if (!em.HasComponent<Building>(building)) continue;
 
                     SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
+                    if (owned.m_LastSettleDay == day) continue;
 
                     // 没有有效公司就跳过本期结算（等 CleanupSystem 重新绑定）
                     Entity company = owned.m_Company;
-                    if (company == Entity.Null
-                        || !em.Exists(company)
-                        || em.HasComponent<Deleted>(company)
-                        || !em.HasComponent<CompanyStatisticData>(company))
+                    if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity property)
+                        || property != building)
                     {
                         continue;
                     }
 
                     CompanyStatisticData stat = em.GetComponentData<CompanyStatisticData>(company);
-
-                    // 快照当期值（不是差值）
-                    owned.m_LastPeriodIncome = stat.m_Income;
-                    long cost = (long)stat.m_WagePaid + stat.m_RentPaid + stat.m_CostBuyResource + stat.m_TaxPaid;
-                    owned.m_LastPeriodCost = cost;
-                    owned.m_LastMonthProfit = stat.m_Profit;
-
-                    if (stat.m_WagePaid > 0) owned.m_LastMonthWage = stat.m_WagePaid;
+                    owned.CaptureStatistics(stat);
 
                     SettleMonth(em, city, building, targetWageMultiplier, ref owned, ref treasury, stat.m_Profit);
                     owned.m_LastSettleDay = day;

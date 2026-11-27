@@ -46,6 +46,7 @@ namespace StateOwnedEnterprise.Tests
             CheckEq(TransferMath.CountSteps(1_900_000_001L), 2, "1.9B+1 -> 2 steps");
             CheckEq(TransferMath.CountSteps(0L), 0, "0 -> 0 steps");
             CheckEq(TransferMath.CountSteps(-5L), 0, "negative -> 0 steps");
+            CheckEq(TransferMath.CountSteps(long.MaxValue), int.MaxValue, "Int64 max step count saturates");
 
             CheckEq(TransferMath.StepAmount(5_000_000_000L, 0), 1_900_000_000L, "step0");
             CheckEq(TransferMath.StepAmount(5_000_000_000L, 1), 1_900_000_000L, "step1");
@@ -65,6 +66,14 @@ namespace StateOwnedEnterprise.Tests
             CheckEq(r1, long.MaxValue, "TryAdd leaves original on overflow");
             Check(TransferMath.TryAdd(100L, 200L, out long r2), "TryAdd ok");
             CheckEq(r2, 300L, "TryAdd result");
+
+            Check(TransferMath.TryParseAmount("9223372036854775807", out long fullAmount), "accept Int64 max as text");
+            CheckEq(fullAmount, long.MaxValue, "Int64 max survives parsing");
+            Check(!TransferMath.TryParseAmount("9223372036854775808", out _), "reject Int64 overflow");
+            Check(!TransferMath.TryParseAmount("0", out _), "reject zero transfer");
+            Check(!TransferMath.TryParseAmount("-50", out _), "reject negative transfer");
+            Check(!TransferMath.TryParseAmount("1.5", out _), "reject fractional transfer");
+            Check(!TransferMath.TryParseAmount("1e2", out _), "reject exponential notation");
         }
 
         private static void TestDividendMath()
@@ -131,6 +140,33 @@ namespace StateOwnedEnterprise.Tests
             CheckEq(DividendMath.ComputeMonthlyReserve(-100L, 500L), 500L, "monthly reserve handles negative wage");
 
             TestSettlePeriod();
+            TestRepaymentPreservesReserve();
+        }
+
+        private static void TestRepaymentPreservesReserve()
+        {
+            long balance = 80_000L;
+            long arrears = 40_000L;
+            ushort daysInLoss = 1;
+            ushort wageMultiplier = 10000;
+            byte production = 100;
+            long treasury = 0L;
+            long pendingRemit = 0L;
+
+            DividendMath.SettlePeriod(
+                profit: 10_000L, dividendRate: 60,
+                lastMonthWage: 60_000L, lastPeriodCost: 80_000L,
+                autoRemit: true, autoSubsidy: true,
+                allowAutoCutWage: true, allowAutoCutProd: true,
+                targetWageMultiplier: 10000, lossToleranceDays: 30,
+                ref balance, ref arrears, ref daysInLoss, ref wageMultiplier, ref production,
+                ref treasury, ref pendingRemit,
+                out long remitted, out _, out long arrearsDelta, out _);
+
+            CheckEq(balance, 80_000L, "arrears repayment preserves the operating reserve");
+            CheckEq(arrears, 30_000L, "profit repays the affordable portion of arrears");
+            CheckEq(arrearsDelta, -10_000L, "arrears delta records only the affordable repayment");
+            CheckEq(remitted, 0L, "no remittance while arrears use the surplus");
         }
 
         private static void TestSettlePeriod()

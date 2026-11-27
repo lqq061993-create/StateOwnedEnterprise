@@ -42,7 +42,7 @@ namespace StateOwnedEnterprise.Systems
 
         private NativeQueue<SoeTransferRequest> m_Queue;
         private long m_PendingAmount;
-        private long m_QueuedTotal;
+        private decimal m_QueuedTotal;
         private SoeTransferRequest.Dir m_PendingDir;
         private bool m_HasPending;
         private int m_GuardTicks;
@@ -76,11 +76,11 @@ namespace StateOwnedEnterprise.Systems
         {
             if (amount <= 0L) return;
             m_Queue.Enqueue(new SoeTransferRequest { m_Direction = dir, m_Remaining = amount });
-            m_QueuedTotal = SafeAdd(m_QueuedTotal, amount);
+            m_QueuedTotal += amount;
         }
 
         public bool HasPending => m_HasPending || (m_Queue.IsCreated && m_Queue.Count > 0);
-        public long PendingRemaining => SafeAdd(m_PendingAmount, m_QueuedTotal);
+        public decimal PendingRemaining => m_PendingAmount + m_QueuedTotal;
 
         /// <summary>取消当前排队，已转部分不回滚（两边账面始终同步）。</summary>
         public void CancelPending()
@@ -88,7 +88,7 @@ namespace StateOwnedEnterprise.Systems
             while (m_Queue.IsCreated && m_Queue.Count > 0) m_Queue.TryDequeue(out _);
             m_HasPending = false;
             m_PendingAmount = 0L;
-            m_QueuedTotal = 0L;
+            m_QueuedTotal = 0m;
             m_GuardTicks = 0;
         }
 
@@ -109,7 +109,6 @@ namespace StateOwnedEnterprise.Systems
                     m_PendingDir = req.m_Direction;
                     m_PendingAmount = req.m_Remaining;
                     m_QueuedTotal -= req.m_Remaining;
-                    if (m_QueuedTotal < 0L) m_QueuedTotal = 0L;
                     m_HasPending = true;
                     m_GuardTicks = 0;
                 }

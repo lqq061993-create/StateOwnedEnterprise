@@ -119,11 +119,11 @@ namespace StateOwnedEnterprise.Systems
             writer.PropertyName("canConvert");
             writer.Write(m_CanConvert);
             writer.PropertyName("balance");
-            writer.Write(m_Balance);
+            writer.Write(SoeUISystem.AmountText(m_Balance));
             writer.PropertyName("reserve");
-            writer.Write(m_Reserve);
+            writer.Write(SoeUISystem.AmountText(m_Reserve));
             writer.PropertyName("arrears");
-            writer.Write(m_Arrears);
+            writer.Write(SoeUISystem.AmountText(m_Arrears));
             writer.PropertyName("dividendRate");
             writer.Write((int)m_DividendRate);
             writer.PropertyName("daysInLoss");
@@ -136,7 +136,7 @@ namespace StateOwnedEnterprise.Systems
             if (selected == Entity.Null || !em.Exists(selected) || em.HasComponent<Deleted>(selected))
                 return false;
 
-            if (em.HasComponent<SoeBuildingOwned>(selected))
+            if (em.HasComponent<Building>(selected) && em.HasComponent<SoeBuildingOwned>(selected))
             {
                 SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(selected);
                 snap.Building = selected;

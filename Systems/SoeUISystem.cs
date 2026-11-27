@@ -1,9 +1,12 @@
 using System;
+using System.Globalization;
 using System.Text;
 using Colossal.Serialization.Entities;
 using Colossal.UI.Binding;
 using Game;
+using Game.Buildings;
 using Game.City;
+using Game.Common;
 using Game.SceneFlow;
 using Game.Simulation;
 using Game.UI;
@@ -33,19 +36,20 @@ namespace StateOwnedEnterprise
         private EntityQuery m_OwnedQuery;
 
         // 绑定
-        private ValueBinding<long> m_TreasuryBalance;
-        private ValueBinding<long> m_CityMoney;
-        private ValueBinding<long> m_PendingRemit;
-        private ValueBinding<long> m_LifetimeRemitted;
-        private ValueBinding<long> m_LifetimeSubsidy;
-        private ValueBinding<long> m_LifetimeIn;
-        private ValueBinding<long> m_LifetimeOut;
+        private ValueBinding<string> m_TreasuryBalance;
+        private ValueBinding<int> m_CityMoney;
+        private ValueBinding<string> m_PendingRemit;
+        private ValueBinding<string> m_LifetimeRemitted;
+        private ValueBinding<string> m_LifetimeSubsidy;
+        private ValueBinding<string> m_LifetimeIn;
+        private ValueBinding<string> m_LifetimeOut;
         private ValueBinding<bool> m_AutoRemit;
         private ValueBinding<bool> m_AutoSubsidy;
         private ValueBinding<bool> m_TransferPending;
-        private ValueBinding<long> m_TransferRemaining;
+        private ValueBinding<string> m_TransferRemaining;
         private ValueBinding<bool> m_UnlimitedMoney;
         private ValueBinding<int> m_CompanyCount;
+        private ValueBinding<string> m_TotalCompanyAssets;
         private ValueBinding<string> m_CompaniesJson;
         private ValueBinding<string> m_LedgerJson;
         private ValueBinding<string> m_SelectedBuildingJson;
@@ -65,29 +69,35 @@ namespace StateOwnedEnterprise
             m_SelectedInfoUISystem = World.GetOrCreateSystemManaged<SelectedInfoUISystem>();
             m_TransferSystem = World.GetOrCreateSystemManaged<SoeTransferSystem>();
             m_ConversionSystem = World.GetOrCreateSystemManaged<SoeConversionSystem>();
-            m_OwnedQuery = GetEntityQuery(ComponentType.ReadOnly<SoeBuildingOwned>());
+            m_OwnedQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<SoeBuildingOwned>(), ComponentType.ReadOnly<Building>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>() },
+            });
 
-            AddBinding(m_TreasuryBalance = new ValueBinding<long>(Group, "treasuryBalance", 0L));
-            AddBinding(m_CityMoney = new ValueBinding<long>(Group, "cityMoney", 0L));
-            AddBinding(m_PendingRemit = new ValueBinding<long>(Group, "pendingRemit", 0L));
-            AddBinding(m_LifetimeRemitted = new ValueBinding<long>(Group, "lifetimeRemitted", 0L));
-            AddBinding(m_LifetimeSubsidy = new ValueBinding<long>(Group, "lifetimeSubsidy", 0L));
-            AddBinding(m_LifetimeIn = new ValueBinding<long>(Group, "lifetimeIn", 0L));
-            AddBinding(m_LifetimeOut = new ValueBinding<long>(Group, "lifetimeOut", 0L));
+            // The bridge has no default Int64 writer, and JS numbers round large values.
+            AddBinding(m_TreasuryBalance = new ValueBinding<string>(Group, "treasuryBalance", "0"));
+            AddBinding(m_CityMoney = new ValueBinding<int>(Group, "cityMoney", 0));
+            AddBinding(m_PendingRemit = new ValueBinding<string>(Group, "pendingRemit", "0"));
+            AddBinding(m_LifetimeRemitted = new ValueBinding<string>(Group, "lifetimeRemitted", "0"));
+            AddBinding(m_LifetimeSubsidy = new ValueBinding<string>(Group, "lifetimeSubsidy", "0"));
+            AddBinding(m_LifetimeIn = new ValueBinding<string>(Group, "lifetimeIn", "0"));
+            AddBinding(m_LifetimeOut = new ValueBinding<string>(Group, "lifetimeOut", "0"));
             AddBinding(m_AutoRemit = new ValueBinding<bool>(Group, "autoRemit", false));
             AddBinding(m_AutoSubsidy = new ValueBinding<bool>(Group, "autoSubsidy", true));
             AddBinding(m_TransferPending = new ValueBinding<bool>(Group, "transferPending", false));
-            AddBinding(m_TransferRemaining = new ValueBinding<long>(Group, "transferRemaining", 0L));
+            AddBinding(m_TransferRemaining = new ValueBinding<string>(Group, "transferRemaining", "0"));
             AddBinding(m_UnlimitedMoney = new ValueBinding<bool>(Group, "unlimitedMoney", false));
             AddBinding(m_CompanyCount = new ValueBinding<int>(Group, "companyCount", 0));
+            AddBinding(m_TotalCompanyAssets = new ValueBinding<string>(Group, "totalCompanyAssets", "0"));
             AddBinding(m_CompaniesJson = new ValueBinding<string>(Group, "companiesJson", "[]"));
             AddBinding(m_LedgerJson = new ValueBinding<string>(Group, "ledgerJson", "[]"));
             AddBinding(m_SelectedBuildingJson = new ValueBinding<string>(Group, "selectedBuildingJson", "null"));
             AddBinding(m_EnablePanelHotkey = new ValueBinding<bool>(Group, "enablePanelHotkey", true));
 
             // 触发命令
-            AddBinding(new TriggerBinding<long>(Group, "deposit", OnDeposit));
-            AddBinding(new TriggerBinding<long>(Group, "withdraw", OnWithdraw));
+            AddBinding(new TriggerBinding<string>(Group, "deposit", amount => RequestTransfer(SoeTransferRequest.Dir.Deposit, amount)));
+            AddBinding(new TriggerBinding<string>(Group, "withdraw", amount => RequestTransfer(SoeTransferRequest.Dir.Withdraw, amount)));
             AddBinding(new TriggerBinding(Group, "cancelTransfer", OnCancelTransfer));
             AddBinding(new TriggerBinding<bool>(Group, "setAutoRemit", OnSetAutoRemit));
             AddBinding(new TriggerBinding<bool>(Group, "setAutoSubsidy", OnSetAutoSubsidy));
@@ -103,13 +113,33 @@ namespace StateOwnedEnterprise
             m_LastLedgerCount = -1;
             m_RefreshCounter = 0;
             m_ForceRefresh = false;
+            m_TreasuryBalance.Update("0");
+            m_CityMoney.Update(0);
+            m_PendingRemit.Update("0");
+            m_LifetimeRemitted.Update("0");
+            m_LifetimeSubsidy.Update("0");
+            m_LifetimeIn.Update("0");
+            m_LifetimeOut.Update("0");
+            m_AutoRemit.Update(false);
+            m_AutoSubsidy.Update(true);
+            m_TransferPending.Update(false);
+            m_TransferRemaining.Update("0");
+            m_UnlimitedMoney.Update(false);
+            m_CompanyCount.Update(0);
+            m_TotalCompanyAssets.Update("0");
             m_CompaniesJson?.Update("[]");
             m_LedgerJson?.Update("[]");
             m_SelectedBuildingJson?.Update("null");
         }
 
-        private void OnDeposit(long amount) => m_TransferSystem?.RequestTransfer(SoeTransferRequest.Dir.Deposit, amount);
-        private void OnWithdraw(long amount) => m_TransferSystem?.RequestTransfer(SoeTransferRequest.Dir.Withdraw, amount);
+        private void RequestTransfer(SoeTransferRequest.Dir direction, string text)
+        {
+            if (TransferMath.TryParseAmount(text, out long amount))
+            {
+                m_TransferSystem.RequestTransfer(direction, amount);
+            }
+        }
+
         private void OnCancelTransfer() => m_TransferSystem?.CancelPending();
         private void OnConvert(Entity entity)
         {
@@ -191,13 +221,13 @@ namespace StateOwnedEnterprise
 
             SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
 
-            m_TreasuryBalance.Update(treasury.m_Balance);
+            m_TreasuryBalance.Update(AmountText(treasury.m_Balance));
             m_CityMoney.Update(em.HasComponent<PlayerMoney>(city) ? em.GetComponentData<PlayerMoney>(city).money : 0);
-            m_PendingRemit.Update(treasury.m_PendingRemit);
-            m_LifetimeRemitted.Update(treasury.m_LifetimeRemitted);
-            m_LifetimeSubsidy.Update(treasury.m_LifetimeSubsidy);
-            m_LifetimeIn.Update(treasury.m_LifetimeExchangeIn);
-            m_LifetimeOut.Update(treasury.m_LifetimeExchangeOut);
+            m_PendingRemit.Update(AmountText(treasury.m_PendingRemit));
+            m_LifetimeRemitted.Update(AmountText(treasury.m_LifetimeRemitted));
+            m_LifetimeSubsidy.Update(AmountText(treasury.m_LifetimeSubsidy));
+            m_LifetimeIn.Update(AmountText(treasury.m_LifetimeExchangeIn));
+            m_LifetimeOut.Update(AmountText(treasury.m_LifetimeExchangeOut));
             m_AutoRemit.Update(treasury.AutoRemit);
             m_AutoSubsidy.Update(treasury.AutoSubsidy);
 
@@ -206,7 +236,7 @@ namespace StateOwnedEnterprise
 
             bool pending = m_TransferSystem != null && m_TransferSystem.HasPending;
             m_TransferPending.Update(pending);
-            m_TransferRemaining.Update(m_TransferSystem?.PendingRemaining ?? 0L);
+            m_TransferRemaining.Update((m_TransferSystem?.PendingRemaining ?? 0m).ToString(CultureInfo.InvariantCulture));
 
             m_SelectedBuildingJson.Update(BuildSelectedBuildingJson(em));
 
@@ -225,7 +255,8 @@ namespace StateOwnedEnterprise
             if (force || periodicRefresh || count != m_LastCompanyCount)
             {
                 m_LastCompanyCount = count;
-                m_CompaniesJson.Update(BuildCompaniesJson(em));
+                m_CompaniesJson.Update(BuildCompaniesJson(em, out decimal totalAssets));
+                m_TotalCompanyAssets.Update(totalAssets.ToString(CultureInfo.InvariantCulture));
             }
 
             if (em.HasBuffer<SoeLedgerEntry>(city))
@@ -258,17 +289,18 @@ namespace StateOwnedEnterprise
             sb.Append("\"company\":{\"index\":").Append(snap.Company.Index).Append(",\"version\":").Append(snap.Company.Version).Append("},");
             sb.Append("\"isOwned\":").Append(snap.IsOwned ? "true" : "false").Append(',');
             sb.Append("\"canConvert\":").Append(snap.CanConvert ? "true" : "false").Append(',');
-            sb.Append("\"balance\":").Append(snap.Balance).Append(',');
-            sb.Append("\"reserve\":").Append(snap.Reserve).Append(',');
-            sb.Append("\"arrears\":").Append(snap.Arrears).Append(',');
+            AppendAmount(sb, "balance", snap.Balance).Append(',');
+            AppendAmount(sb, "reserve", snap.Reserve).Append(',');
+            AppendAmount(sb, "arrears", snap.Arrears).Append(',');
             sb.Append("\"dividendRate\":").Append(snap.DividendRate).Append(',');
             sb.Append("\"daysInLoss\":").Append(snap.DaysInLoss);
             sb.Append('}');
             return sb.ToString();
         }
 
-        private string BuildCompaniesJson(EntityManager em)
+        private string BuildCompaniesJson(EntityManager em, out decimal totalAssets)
         {
+            totalAssets = 0m;
             var sb = new StringBuilder(256);
             sb.Append('[');
             using (NativeArray<Entity> list = m_OwnedQuery.ToEntityArray(Allocator.Temp))
@@ -278,6 +310,7 @@ namespace StateOwnedEnterprise
                     Entity building = list[i];
                     if (!em.Exists(building) || !em.HasComponent<SoeBuildingOwned>(building)) continue;
                     SoeBuildingOwned o = em.GetComponentData<SoeBuildingOwned>(building);
+                    totalAssets += o.m_Balance;
                     long reserve = DividendMath.ComputeMonthlyReserve(o.m_LastMonthWage, o.m_LastPeriodCost);
 
                     if (sb.Length > 1) sb.Append(',');
@@ -286,16 +319,17 @@ namespace StateOwnedEnterprise
                     sb.Append("\"version\":").Append(building.Version).Append(',');
                     sb.Append("\"company\":").Append(o.m_Company.Index).Append(',');
                     sb.Append("\"companyVersion\":").Append(o.m_Company.Version).Append(',');
-                    sb.Append("\"balance\":").Append(o.m_Balance).Append(',');
-                    sb.Append("\"reserve\":").Append(reserve).Append(',');
-                    sb.Append("\"lastProfit\":").Append(o.m_LastMonthProfit).Append(',');
-                    sb.Append("\"arrears\":").Append(o.m_Arrears).Append(',');
+                    AppendAmount(sb, "balance", o.m_Balance).Append(',');
+                    AppendAmount(sb, "reserve", reserve).Append(',');
+                    AppendAmount(sb, "lastProfit", o.m_LastMonthProfit).Append(',');
+                    AppendAmount(sb, "arrears", o.m_Arrears).Append(',');
                     sb.Append("\"dividendRate\":").Append(o.m_DividendRate).Append(',');
                     sb.Append("\"wageMultiplier\":").Append(o.m_WageMultiplier).Append(',');
                     sb.Append("\"prodIntensity\":").Append(o.m_ProdIntensity).Append(',');
                     sb.Append("\"daysInLoss\":").Append(o.m_DaysInLoss).Append(',');
-                    sb.Append("\"remitted\":").Append(o.m_LifetimeRemitted).Append(',');
-                    sb.Append("\"subsidy\":").Append(o.m_LifetimeSubsidy).Append(',');
+                    sb.Append("\"lossAlert\":").Append(o.m_DaysInLoss > o.m_LossToleranceDays ? "true" : "false").Append(',');
+                    AppendAmount(sb, "remitted", o.m_LifetimeRemitted).Append(',');
+                    AppendAmount(sb, "subsidy", o.m_LifetimeSubsidy).Append(',');
                     sb.Append("\"flags\":").Append(o.m_Flags);
                     sb.Append('}');
                 }
@@ -319,12 +353,17 @@ namespace StateOwnedEnterprise
                 sb.Append("\"day\":").Append(e.m_Day).Append(',');
                 sb.Append("\"kind\":").Append(e.m_Kind).Append(',');
                 sb.Append("\"scope\":").Append(e.m_Scope).Append(',');
-                sb.Append("\"amount\":").Append(e.m_Amount).Append(',');
-                sb.Append("\"balanceAfter\":").Append(e.m_BalanceAfter);
+                AppendAmount(sb, "amount", e.m_Amount).Append(',');
+                AppendAmount(sb, "balanceAfter", e.m_BalanceAfter);
                 sb.Append('}');
             }
             sb.Append(']');
             return sb.ToString();
         }
+
+        internal static string AmountText(long amount) => amount.ToString(CultureInfo.InvariantCulture);
+
+        private static StringBuilder AppendAmount(StringBuilder json, string key, long amount) =>
+            json.Append('"').Append(key).Append("\":\"").Append(AmountText(amount)).Append('"');
     }
 }

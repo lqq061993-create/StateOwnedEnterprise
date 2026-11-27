@@ -15,9 +15,9 @@ export interface SoeSelectedSectionProps {
     company: Entity;
     isOwned: boolean;
     canConvert: boolean;
-    balance: number;
-    reserve: number;
-    arrears: number;
+    balance: string;
+    reserve: string;
+    arrears: string;
     dividendRate: number;
     daysInLoss: number;
 }
@@ -25,11 +25,6 @@ export interface SoeSelectedSectionProps {
 export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => {
     const { translate } = useLocalization();
     const t = (id: string, fallback: string) => translate(id) ?? fallback;
-
-    const targetEntity: Entity =
-        props.company && (props.company.index > 0 || props.company.version > 0)
-            ? { index: props.company.index, version: props.company.version }
-            : { index: props.building.index, version: props.building.version };
 
     return (
         <InfoSection disableFocus>
@@ -59,7 +54,7 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
                         right={`${props.dividendRate}%`}
                         subRow
                     />
-                    {props.arrears > 0 && (
+                    {props.arrears !== "0" && (
                         <InfoRow
                             left={t("SOE:ARREARS", "Arrears")}
                             right={formatMoney(props.arrears)}
@@ -80,14 +75,14 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
                     props.isOwned ? (
                         <Button
                             variant="default"
-                            onSelect={() => trigger(GROUP, "revert", targetEntity)}
+                            onSelect={() => trigger(GROUP, "revert", props.building)}
                         >
                             {t("SOE:REVERT", "Privatize")}
                         </Button>
                     ) : props.canConvert ? (
                         <Button
                             variant="primary"
-                            onSelect={() => trigger(GROUP, "convert", targetEntity)}
+                            onSelect={() => trigger(GROUP, "convert", props.building)}
                         >
                             {t("SOE:CONVERT", "Nationalize")}
                         </Button>

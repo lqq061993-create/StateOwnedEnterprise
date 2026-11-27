@@ -1,5 +1,5 @@
 ﻿param(
-    [string]$GameInstallDir = 'D:\steam\steamapps\common\Cities Skylines II'
+    [string]$GameInstallDir = $env:CSII_GAMEPATH
 )
 
 # 国有企业 —— 符号解析校验
@@ -17,11 +17,8 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     exit $LASTEXITCODE
 }
 
-$managed = $GameInstallDir
-if (Test-Path (Join-Path $GameInstallDir 'Game.dll')) { }
-elseif (Test-Path (Join-Path $GameInstallDir 'Cities2_Data\Managed\Game.dll')) {
-    $managed = Join-Path $GameInstallDir 'Cities2_Data\Managed'
-} else { throw "Game.dll not found under '$GameInstallDir'" }
+. (Join-Path $PSScriptRoot '..\scripts\BuildEnvironment.ps1')
+$managed = Resolve-SoeManagedDir $GameInstallDir
 
 $dll = Join-Path $PSScriptRoot '..\dist\StateOwnedEnterprise.dll'
 if (-not (Test-Path -LiteralPath $dll)) { throw "Assembly not built: $dll" }
@@ -47,12 +44,19 @@ $required = @(
     @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_Income' },
     @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_Profit' },
     @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_WagePaid' },
+    @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_ElectricityPaid' },
+    @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_WaterPaid' },
+    @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_SewagePaid' },
+    @{ Type = 'Game.Companies.CompanyStatisticData'; Member = 'm_GarbagePaid' },
     @{ Type = 'Game.Buildings.PropertyRenter'; Member = 'm_Property' },
     @{ Type = 'Game.Buildings.Renter';         Member = 'm_Renter' },
     @{ Type = 'Game.Buildings.Building';       Member = $null },
     @{ Type = 'Game.Common.Deleted';           Member = $null },
     @{ Type = 'Game.Prefabs.PrefabRef';        Member = 'm_Prefab' },
-    @{ Type = 'Game.Prefabs.CompanyObject';    Member = $null }
+    @{ Type = 'Game.Prefabs.CompanyObject';    Member = $null },
+    @{ Type = 'Game.Serialization.SaveGameSystem'; Member = $null },
+    @{ Type = 'Game.UpdateSystem'; Member = 'UpdateBefore' },
+    @{ Type = 'Unity.Entities.ICleanupComponentData'; Member = $null }
 )
 
 $errors = New-Object System.Collections.ArrayList
@@ -104,10 +108,25 @@ foreach ($req in $required) {
 
 # 额外：确认我们自己的组件都能找到对应类型引用
 $ownTypes = @('StateOwnedEnterprise.SoeTreasury','StateOwnedEnterprise.SoeBuildingOwned',
-              'StateOwnedEnterprise.SoeCompanyTag','StateOwnedEnterprise.SoeLedgerEntry')
+              'StateOwnedEnterprise.SoeCompanyTag','StateOwnedEnterprise.SoeLedgerEntry',
+              'StateOwnedEnterprise.SoeRecoveryEntry')
 foreach ($t in $ownTypes) {
     $found = $asm.MainModule.GetType($t)
     if ($null -eq $found) { [void]$errors.Add("missing own type: $t") }
+}
+
+# The game's built-in ValueWriters does not register Int64. Default long bindings
+# throw during OnCreate even though the mod compiles.
+$uiSystem = $asm.MainModule.GetType('StateOwnedEnterprise.SoeUISystem')
+$uiCreate = $uiSystem.Methods | Where-Object Name -eq 'OnCreate'
+foreach ($instruction in $uiCreate.Body.Instructions) {
+    if ($instruction.OpCode.Name -ne 'newobj') { continue }
+    $binding = $instruction.Operand.DeclaringType
+    if ($binding -is [Colossal.Mono.Cecil.GenericInstanceType] -and
+        $binding.ElementType.FullName -eq 'Colossal.UI.Binding.ValueBinding`1' -and
+        $binding.GenericArguments[0].FullName -eq 'System.Int64') {
+        [void]$errors.Add('UI amount binding uses Int64 instead of a decimal string.')
+    }
 }
 
 Write-Host ''
@@ -123,5 +142,5 @@ if ($errors.Count -gt 0) {
 }
 
 Write-Host ''
-Write-Host 'OK: every game symbol this mod depends on resolves.' -ForegroundColor Green
+Write-Host 'OK: required game symbols and UI amount bindings passed.' -ForegroundColor Green
 exit 0

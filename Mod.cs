@@ -1,9 +1,8 @@
-using System;
 using Colossal.IO.AssetDatabase;
 using Colossal.Logging;
 using Game;
 using Game.Modding;
-using Game.SceneFlow;
+using Game.Serialization;
 using StateOwnedEnterprise.Systems;
 
 namespace StateOwnedEnterprise
@@ -11,9 +10,9 @@ namespace StateOwnedEnterprise
     public sealed class Mod : IMod
     {
         public const string ModName = "StateOwnedEnterprise";
-        public const string ModVersion = "0.1.0";
+        public const string ModVersion = "0.1.1";
 
-        /// <summary>本机核实过的目标构建（D:\steam\...\Managed\Game.dll）。</summary>
+        /// <summary>已核对的游戏构建。</summary>
         public const string TargetGameVersion = "1.6.4f1";
         public const string TargetGameMvid = "46198354D4F94D23BF327E3C085D8B92";
 
@@ -39,13 +38,14 @@ namespace StateOwnedEnterprise
                 return;
             }
 
-            // 系统安装顺序：Init → Cleanup → Economy → Transfer → Conversion → UI
             updateSystem.UpdateAt<SoeTreasuryInitSystem>(SystemUpdatePhase.GameSimulation);
-            updateSystem.UpdateAt<SoeCleanupSystem>(SystemUpdatePhase.GameSimulation);
+            // Recover deleted buildings after tool changes and before save or entity cleanup.
+            updateSystem.UpdateBefore<SoeCleanupSystem, SaveGameSystem>(SystemUpdatePhase.MainLoop);
             updateSystem.UpdateAt<SoeEconomySystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<SoeTransferSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<SoeConversionSystem>(SystemUpdatePhase.GameSimulation);
-            updateSystem.UpdateAt<SoeSelectedInfoSection>(SystemUpdatePhase.UIUpdate);
+            // SelectedInfoUISystem drives this section via AddMiddleSection.
+            updateSystem.World.GetOrCreateSystemManaged<SoeSelectedInfoSection>();
             updateSystem.UpdateAt<SoeUISystem>(SystemUpdatePhase.UIUpdate);
 
             if (Settings.DetectConflicts)

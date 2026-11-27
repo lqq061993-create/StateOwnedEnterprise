@@ -2,19 +2,20 @@ import { bindValue, useValue } from "cs2/api";
 
 const GROUP = "soe";
 
-export const treasuryBalance$ = bindValue<number>(GROUP, "treasuryBalance", 0);
+export const treasuryBalance$ = bindValue<string>(GROUP, "treasuryBalance", "0");
 export const cityMoney$ = bindValue<number>(GROUP, "cityMoney", 0);
-export const pendingRemit$ = bindValue<number>(GROUP, "pendingRemit", 0);
-export const lifetimeRemitted$ = bindValue<number>(GROUP, "lifetimeRemitted", 0);
-export const lifetimeSubsidy$ = bindValue<number>(GROUP, "lifetimeSubsidy", 0);
-export const lifetimeIn$ = bindValue<number>(GROUP, "lifetimeIn", 0);
-export const lifetimeOut$ = bindValue<number>(GROUP, "lifetimeOut", 0);
+export const pendingRemit$ = bindValue<string>(GROUP, "pendingRemit", "0");
+export const lifetimeRemitted$ = bindValue<string>(GROUP, "lifetimeRemitted", "0");
+export const lifetimeSubsidy$ = bindValue<string>(GROUP, "lifetimeSubsidy", "0");
+export const lifetimeIn$ = bindValue<string>(GROUP, "lifetimeIn", "0");
+export const lifetimeOut$ = bindValue<string>(GROUP, "lifetimeOut", "0");
 export const autoRemit$ = bindValue<boolean>(GROUP, "autoRemit", false);
 export const autoSubsidy$ = bindValue<boolean>(GROUP, "autoSubsidy", true);
 export const transferPending$ = bindValue<boolean>(GROUP, "transferPending", false);
-export const transferRemaining$ = bindValue<number>(GROUP, "transferRemaining", 0);
+export const transferRemaining$ = bindValue<string>(GROUP, "transferRemaining", "0");
 export const unlimitedMoney$ = bindValue<boolean>(GROUP, "unlimitedMoney", false);
 export const companyCount$ = bindValue<number>(GROUP, "companyCount", 0);
+export const totalCompanyAssets$ = bindValue<string>(GROUP, "totalCompanyAssets", "0");
 export const companiesJson$ = bindValue<string>(GROUP, "companiesJson", "[]");
 export const ledgerJson$ = bindValue<string>(GROUP, "ledgerJson", "[]");
 export const selectedBuildingJson$ = bindValue<string>(GROUP, "selectedBuildingJson", "null");
@@ -30,9 +31,9 @@ export interface SelectedBuildingInfo {
     company: EntityRef;
     isOwned: boolean;
     canConvert: boolean;
-    balance: number;
-    reserve: number;
-    arrears: number;
+    balance: string;
+    reserve: string;
+    arrears: string;
     dividendRate: number;
     daysInLoss: number;
 }
@@ -42,16 +43,17 @@ export interface SoeCompany {
     version: number;
     company: number;
     companyVersion: number;
-    balance: number;
-    reserve: number;
-    lastProfit: number;
-    arrears: number;
+    balance: string;
+    reserve: string;
+    lastProfit: string;
+    arrears: string;
     dividendRate: number;
     wageMultiplier: number;
     prodIntensity: number;
     daysInLoss: number;
-    remitted: number;
-    subsidy: number;
+    remitted: string;
+    subsidy: string;
+    lossAlert: boolean;
     flags: number;
 }
 
@@ -59,8 +61,8 @@ export interface SoeLedgerRow {
     day: number;
     kind: number;
     scope: number;
-    amount: number;
-    balanceAfter: number;
+    amount: string;
+    balanceAfter: string;
 }
 
 export const LEDGER_KIND_FALLBACK: Record<number, string> = {
@@ -112,13 +114,20 @@ export function hasFlag(flags: number, flag: number): boolean {
     return (flags & flag) !== 0;
 }
 
-export function formatMoney(amount: number): string {
-    const abs = Math.abs(amount);
-    const sign = amount < 0 ? "-" : "";
-    if (abs < 10000) return `${sign}${abs}`;
-    if (abs < 100000000) return `${sign}${(abs / 10000).toFixed(2)}万`;
-    if (abs < 1000000000000) return `${sign}${(abs / 100000000).toFixed(2)}亿`;
-    return `${sign}${(abs / 1000000000000).toFixed(2)}万亿`;
+const MAX_TRANSFER_AMOUNT = "9223372036854775807";
+
+export function parseTransferAmount(input: string): string | null {
+    const text = input.trim();
+    if (!/^(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)$/.test(text)) return null;
+
+    const digits = text.replace(/,/g, "").replace(/^0+/, "");
+    if (!digits || digits.length > MAX_TRANSFER_AMOUNT.length) return null;
+    if (digits.length === MAX_TRANSFER_AMOUNT.length && digits > MAX_TRANSFER_AMOUNT) return null;
+    return digits;
+}
+
+export function formatMoney(amount: string | number): string {
+    return String(amount).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 export { useValue };

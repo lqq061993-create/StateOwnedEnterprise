@@ -1,15 +1,25 @@
-$ErrorActionPreference='Stop'
+param(
+    [string]$GameInstallDir = $env:CSII_GAMEPATH
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts\BuildEnvironment.ps1')
 
 # 国有企业 State-Owned Enterprise —— 编译脚本
-# 用法：pwsh -File build.ps1
-# 依赖：本机 Cities: Skylines II 安装 + Roslyn csc.exe
+# 依赖：本机 Cities: Skylines II 和 .NET SDK
 
-$gameDir = 'D:\steam\steamapps\common\Cities Skylines II'
-$managed = Join-Path $gameDir 'Cities2_Data\Managed'
-
-if (-not (Test-Path (Join-Path $managed 'Game.dll'))) {
-    throw "Game.dll not found under '$managed'. Set `$gameDir at the top of this script."
-}
+$managed = Resolve-SoeManagedDir $GameInstallDir
+$dotnet = (Get-Command dotnet -CommandType Application).Source
+$sdkVersion = & $dotnet --version
+if ($LASTEXITCODE -ne 0) { throw 'Could not determine the active .NET SDK version.' }
+$sdkPrefix = "$sdkVersion ["
+$sdk = & $dotnet --list-sdks |
+    Where-Object { $_.StartsWith($sdkPrefix, [StringComparison]::Ordinal) } |
+    Select-Object -First 1
+if (-not $sdk) { throw "Could not locate .NET SDK $sdkVersion." }
+$sdkRoot = $sdk.Substring($sdkPrefix.Length, $sdk.Length - $sdkPrefix.Length - 1)
+$csc = Join-Path (Join-Path $sdkRoot $sdkVersion) 'Roslyn\bincore\csc.dll'
+if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) { throw "Roslyn compiler not found: $csc" }
 
 $out = Join-Path $PSScriptRoot 'dist'
 New-Item -ItemType Directory -Force $out | Out-Null
@@ -20,7 +30,7 @@ $refNames = @(
     'UnityEngine.CoreModule','UnityEngine.AudioModule','UnityEngine.InputLegacyModule',
     'Unity.InputSystem','Colossal.Core','Colossal.Localization','Colossal.Logging',
     'Colossal.Mathematics','Colossal.Collections','Colossal.IO.AssetDatabase',
-    'Colossal.UI','Colossal.UI.Binding','Colossal.Serialization'
+    'Colossal.UI','Colossal.UI.Binding'
 )
 
 $refs = @()
@@ -44,15 +54,9 @@ if ($sources.Count -eq 0) { throw 'No source files found.' }
 $dll = Join-Path $out 'StateOwnedEnterprise.dll'
 if (Test-Path -LiteralPath $dll) { Remove-Item -LiteralPath $dll -Force }
 
-# Roslyn csc（本机已核实路径）
-$csc = 'C:\Users\aaa20\Documents\Codex\2026-10-31\ne\work\roslyn\tasks\net472\csc.exe'
-if (-not (Test-Path -LiteralPath $csc)) {
-    throw "csc.exe not found: $csc"
-}
-
 Write-Host "Compiling $($sources.Count) source file(s)..." -ForegroundColor Cyan
-& $csc /nologo /noconfig /target:library /optimize+ /debug:portable /nostdlib+ /langversion:latest `
-    "/out:$dll" $refs $sources
+& $dotnet $csc /nologo /noconfig /target:library /optimize+ /debug:portable /deterministic+ /nostdlib+ /langversion:latest `
+    "/pathmap:$PSScriptRoot=/_/StateOwnedEnterprise" "/out:$dll" $refs $sources
 
 if ($LASTEXITCODE -ne 0) { throw 'Compilation failed' }
 

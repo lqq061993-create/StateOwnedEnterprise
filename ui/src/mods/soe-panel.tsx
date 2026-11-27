@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { trigger } from "cs2/api";
 import { useLocalization } from "cs2/l10n";
 import {
@@ -20,8 +20,10 @@ import {
     parseCompanies,
     parseLedger,
     parseSelectedBuilding,
+    parseTransferAmount,
     pendingRemit$,
     selectedBuildingJson$,
+    totalCompanyAssets$,
     transferPending$,
     transferRemaining$,
     treasuryBalance$,
@@ -42,6 +44,8 @@ export const SoePanel: React.FC = () => {
     const [open, setOpen] = useState(false);
     const [tab, setTab] = useState<Tab>("treasury");
     const [amountText, setAmountText] = useState("100000");
+    const [invalidAmount, setInvalidAmount] = useState(false);
+    const amountInput = useRef<HTMLInputElement>(null);
 
     const balance = useValue(treasuryBalance$);
     const money = useValue(cityMoney$);
@@ -56,6 +60,7 @@ export const SoePanel: React.FC = () => {
     const transferRemaining = useValue(transferRemaining$);
     const unlimited = useValue(unlimitedMoney$);
     const companyCount = useValue(companyCount$);
+    const totalAssets = useValue(totalCompanyAssets$);
     const companiesJson = useValue(companiesJson$);
     const ledgerJson = useValue(ledgerJson$);
     const selectedBuildingJson = useValue(selectedBuildingJson$);
@@ -90,20 +95,20 @@ export const SoePanel: React.FC = () => {
         [selectedBuildingJson]
     );
 
-    const amount = useMemo(() => {
-        const cleaned = amountText.replace(/[^\d]/g, "");
-        if (!cleaned) return 0;
-        const n = Number(cleaned);
-        return Number.isFinite(n) ? n : 0;
-    }, [amountText]);
+    const changeAmount = (text: string) => {
+        setAmountText(text);
+        setInvalidAmount(false);
+    };
 
-    const doDeposit = useCallback((value: number) => {
-        if (value > 0) trigger(GROUP, "deposit", value);
-    }, []);
-
-    const doWithdraw = useCallback((value: number) => {
-        if (value > 0) trigger(GROUP, "withdraw", value);
-    }, []);
+    const requestTransfer = (direction: "deposit" | "withdraw") => {
+        const amount = parseTransferAmount(amountText);
+        if (amount === null) {
+            setInvalidAmount(true);
+            amountInput.current?.focus();
+            return;
+        }
+        trigger(GROUP, direction, amount);
+    };
 
     if (!open) {
         return (
@@ -155,7 +160,7 @@ export const SoePanel: React.FC = () => {
                         )}
                         <Row label={t("SOE:TREASURY_BALANCE", "Treasury balance")} value={formatMoney(balance)} strong />
                         <Row label={t("SOE:CITY_MONEY", "City funds")} value={formatMoney(money)} />
-                        {pendingRemit > 0 && (
+                        {pendingRemit !== "0" && (
                             <div style={styles.pendingBox}>
                                 <span>
                                     {t("SOE:PENDING_REMIT_LABEL", "Pending remit")} {formatMoney(pendingRemit)}
@@ -170,17 +175,23 @@ export const SoePanel: React.FC = () => {
                         )}
 
                         <div style={styles.inputRow}>
+                            <label htmlFor="soe-transfer-amount">{t("SOE:AMOUNT", "Amount")}</label>
                             <input
+                                id="soe-transfer-amount"
+                                ref={amountInput}
+                                type="text"
+                                inputMode="numeric"
+                                aria-invalid={invalidAmount || undefined}
+                                aria-describedby={invalidAmount ? "soe-amount-error" : undefined}
                                 style={styles.input}
                                 value={amountText}
-                                onChange={(e) => setAmountText(e.target.value)}
-                                placeholder={t("SOE:AMOUNT", "Amount")}
+                                onChange={(e) => changeAmount(e.target.value)}
                             />
                             {QUICK_AMOUNTS.map((q) => (
                                 <button
                                     key={q}
                                     style={styles.chip}
-                                    onClick={() => setAmountText(String(q))}
+                                    onClick={() => changeAmount(String(q))}
                                 >
                                     {formatMoney(q)}
                                 </button>
@@ -188,31 +199,36 @@ export const SoePanel: React.FC = () => {
                             <button
                                 style={styles.chip}
                                 disabled={money <= 0}
-                                onClick={() => setAmountText(String(Math.max(0, money)))}
+                                onClick={() => changeAmount(String(money))}
                             >
                                 {t("SOE:ALL_CITY", "All city")}
                             </button>
                             <button
                                 style={styles.chip}
-                                disabled={balance <= 0}
-                                onClick={() => setAmountText(String(Math.max(0, balance)))}
+                                disabled={balance === "0"}
+                                onClick={() => changeAmount(balance)}
                             >
                                 {t("SOE:ALL_TREASURY", "All treasury")}
                             </button>
                         </div>
+                        {invalidAmount && (
+                            <div id="soe-amount-error" role="alert" style={styles.warn}>
+                                {t("SOE:INVALID_AMOUNT", "Enter a whole number from 1 to 9,223,372,036,854,775,807.")}
+                            </div>
+                        )}
 
                         <div style={styles.actionRow}>
                             <button
                                 style={styles.primary}
-                                disabled={unlimited || amount <= 0 || money <= 0}
-                                onClick={() => doDeposit(amount)}
+                                disabled={unlimited || money <= 0}
+                                onClick={() => requestTransfer("deposit")}
                             >
                                 {t("SOE:DEPOSIT", "Deposit")}
                             </button>
                             <button
                                 style={styles.secondary}
-                                disabled={unlimited || amount <= 0 || balance <= 0}
-                                onClick={() => doWithdraw(amount)}
+                                disabled={unlimited || balance === "0"}
+                                onClick={() => requestTransfer("withdraw")}
                             >
                                 {t("SOE:WITHDRAW", "Withdraw")}
                             </button>
@@ -265,6 +281,7 @@ export const SoePanel: React.FC = () => {
                                     `SOE:LEDGER_KIND_${row.kind}`,
                                     LEDGER_KIND_FALLBACK[row.kind] ?? String(row.kind)
                                 );
+                                const outgoing = row.amount.startsWith("-");
                                 return (
                                     <div key={i} style={styles.ledgerRow}>
                                         <span style={styles.ledgerKind}>
@@ -273,10 +290,10 @@ export const SoePanel: React.FC = () => {
                                         <span
                                             style={{
                                                 ...styles.ledgerAmount,
-                                                color: row.amount >= 0 ? "#7ddc7d" : "#e08585",
+                                                color: outgoing ? "#e08585" : "#7ddc7d",
                                             }}
                                         >
-                                            {row.amount >= 0 ? "+" : ""}{formatMoney(row.amount)}
+                                            {outgoing ? "" : "+"}{formatMoney(row.amount)}
                                         </span>
                                         <span style={styles.ledgerBalance}>{formatMoney(row.balanceAfter)}</span>
                                     </div>
@@ -311,30 +328,14 @@ export const SoePanel: React.FC = () => {
                                         {selectedBuilding.isOwned ? (
                                             <button
                                                 style={styles.smallButton}
-                                                onClick={() =>
-                                                    trigger(
-                                                        GROUP,
-                                                        "revert",
-                                                        selectedBuilding.company.index > 0 || selectedBuilding.company.version > 0
-                                                            ? selectedBuilding.company
-                                                            : selectedBuilding.building
-                                                    )
-                                                }
+                                                onClick={() => trigger(GROUP, "revert", selectedBuilding.building)}
                                             >
                                                 {t("SOE:REVERT", "Privatize")}
                                             </button>
                                         ) : selectedBuilding.canConvert ? (
                                             <button
                                                 style={styles.primary}
-                                                onClick={() =>
-                                                    trigger(
-                                                        GROUP,
-                                                        "convert",
-                                                        selectedBuilding.company.index > 0 || selectedBuilding.company.version > 0
-                                                            ? selectedBuilding.company
-                                                            : selectedBuilding.building
-                                                    )
-                                                }
+                                                onClick={() => trigger(GROUP, "convert", selectedBuilding.building)}
                                             >
                                                 {t("SOE:CONVERT", "Nationalize")}
                                             </button>
@@ -350,20 +351,19 @@ export const SoePanel: React.FC = () => {
                             </div>
                         )}
                         {companies.map((c) => {
-                            const targetEntity =
-                                c.company > 0 || c.companyVersion > 0
-                                    ? { index: c.company, version: c.companyVersion }
-                                    : { index: c.building, version: c.version };
+                            const building = { index: c.building, version: c.version };
+                            const hasArrears = c.arrears !== "0";
+                            const isLoss = c.lastProfit.startsWith("-");
                             return (
                                 <div key={`${c.building}:${c.version}`} style={styles.companyCard}>
                                     <div style={styles.companyHead}>
                                         <span>{t("SOE:BUILDING_PREFIX", "Building #")}{c.building}</span>
                                         <span
                                             style={{
-                                                color: c.arrears > 0 ? "#e08585" : "#9fd4a0",
+                                                color: hasArrears ? "#e08585" : "#9fd4a0",
                                             }}
                                         >
-                                            {c.arrears > 0
+                                            {hasArrears
                                                 ? `${t("SOE:ARREARS", "Arrears")} ${formatMoney(c.arrears)}`
                                                 : t("SOE:STATUS_NORMAL", "Healthy")}
                                         </span>
@@ -374,30 +374,33 @@ export const SoePanel: React.FC = () => {
                                     />
                                     <Row
                                         label={t("SOE:LAST_PROFIT", "Last profit/loss")}
-                                        value={`${c.lastProfit > 0 ? "+" : ""}${formatMoney(c.lastProfit)}`}
-                                        valueColor={c.lastProfit >= 0 ? "#9fd4a0" : "#e08585"}
+                                        value={`${!isLoss && c.lastProfit !== "0" ? "+" : ""}${formatMoney(c.lastProfit)}`}
+                                        valueColor={isLoss ? "#e08585" : "#9fd4a0"}
                                     />
                                     <Row label={t("SOE:LIFETIME_REMITTED", "Total remitted")} value={formatMoney(c.remitted)} />
                                     <Row label={t("SOE:LIFETIME_SUBSIDY", "Total subsidy")} value={formatMoney(c.subsidy)} />
                                     <Row label={t("SOE:DIVIDEND_RATE", "Dividend rate")} value={`${c.dividendRate}%`} />
-                                    <Row label={t("SOE:WAGE_MULTIPLIER", "Wage multiplier")} value={`${(c.wageMultiplier / 100).toFixed(0)}%`} />
-                                    <Row label={t("SOE:PROD_INTENSITY", "Production intensity")} value={`${c.prodIntensity}%`} />
+                                    <Row label={t("SOE:WAGE_MULTIPLIER", "Ledger wage multiplier")} value={`${(c.wageMultiplier / 100).toFixed(0)}%`} />
+                                    <Row label={t("SOE:PROD_INTENSITY", "Ledger production intensity")} value={`${c.prodIntensity}%`} />
                                     {c.daysInLoss > 0 && (
                                         <Row
                                             label={t("SOE:DAYS_IN_LOSS", "Loss streak")}
-                                            value={`${c.daysInLoss} ${t("SOE:PERIOD_UNIT", "periods")}`}
+                                            value={c.lossAlert
+                                                ? `${c.daysInLoss} ${t("SOE:PERIOD_UNIT", "periods")} (${t("SOE:LOSS_ALERT", "prolonged loss")})`
+                                                : `${c.daysInLoss} ${t("SOE:PERIOD_UNIT", "periods")}`}
+                                            valueColor={c.lossAlert ? "#e08585" : undefined}
                                         />
                                     )}
                                     {hasFlag(c.flags, FLAG_IRON_RICE_BOWL) && (
                                         <Row
                                             label={t("SOE:SPECIAL_CLAUSE", "Policy")}
-                                            value={t("SOE:IRON_RICE_BOWL", "Job guarantee")}
+                                            value={t("SOE:IRON_RICE_BOWL", "Job guarantee flag")}
                                         />
                                     )}
                                     <div style={styles.actionRow}>
                                         <button
                                             style={styles.smallButton}
-                                            onClick={() => trigger(GROUP, "revert", targetEntity)}
+                                            onClick={() => trigger(GROUP, "revert", building)}
                                         >
                                             {t("SOE:REVERT", "Privatize")}
                                         </button>
@@ -416,7 +419,7 @@ export const SoePanel: React.FC = () => {
                         <Row label={t("SOE:LIFETIME_OUT", "Total withdrawn")} value={formatMoney(lifeOut)} />
                         <Row
                             label={t("SOE:TOTAL_ASSETS", "Total enterprise assets")}
-                            value={formatMoney(companies.reduce((s, c) => s + c.balance, 0))}
+                            value={formatMoney(totalAssets)}
                         />
                         <Row label={t("SOE:COMPANY_COUNT", "Enterprise count")} value={String(companyCount)} />
                         <div style={styles.note}>

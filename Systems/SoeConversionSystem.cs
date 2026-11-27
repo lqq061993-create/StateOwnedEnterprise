@@ -90,18 +90,10 @@ namespace StateOwnedEnterprise.Systems
                 if (company == Entity.Null) return;
             }
 
-            // 前置校验
-            if (!em.Exists(company) || em.HasComponent<Deleted>(company)) return;
-            if (!em.HasComponent<CompanyData>(company)) return;
-            if (!em.HasComponent<CompanyStatisticData>(company)) return;
-            if (!em.HasComponent<PropertyRenter>(company)) return;
-            if (em.HasComponent<SoeCompanyTag>(company)) return; // 已转换
-
             if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity building)) return;
-            if (building == Entity.Null || !em.Exists(building) || em.HasComponent<Deleted>(building)) return;
             if (em.HasComponent<SoeBuildingOwned>(building)) return; // 防重复
 
-            SoeBuildingOwned owned = SoeBuildingOwned.CreateDefault(company, SoeClock.CurrentDay);
+            SoeBuildingOwned owned = SoeBuildingOwned.CreateDefault(company, SoeClock.GetCurrentDay(World));
             if (Mod.Settings != null)
             {
                 int div = Mod.Settings.DefaultDividendRate;
@@ -121,15 +113,10 @@ namespace StateOwnedEnterprise.Systems
             }
 
             // 初始化快照，避免首月空值
-            CompanyStatisticData stat = em.GetComponentData<CompanyStatisticData>(company);
-            owned.m_LastPeriodIncome = stat.m_Income;
-            owned.m_LastPeriodCost = (long)stat.m_WagePaid + stat.m_RentPaid
-                                     + stat.m_CostBuyResource + stat.m_TaxPaid;
-            owned.m_LastMonthWage = stat.m_WagePaid;
-            owned.m_LastMonthProfit = stat.m_Profit;
+            owned.CaptureStatistics(em.GetComponentData<CompanyStatisticData>(company));
 
             em.AddComponentData(building, owned);
-            em.AddComponentData(company, SoeCompanyTag.CreateDefault(building));
+            SoeCompanyLookup.EnsureCompanyTag(em, company, building);
 
             SoeLedger.Append(em, city, SoeLedgerEntry.KindConvert,
                 SoeLedgerEntry.ScopeCompany, building, 0L, owned.m_Balance);
@@ -138,72 +125,37 @@ namespace StateOwnedEnterprise.Systems
         private void Revert(Entity entity, Entity city)
         {
             EntityManager em = EntityManager;
+            if (entity == Entity.Null || !em.Exists(entity) || em.HasComponent<Deleted>(entity)) return;
 
-            if (entity == Entity.Null || !em.Exists(entity)) return;
-
-            Entity company = Entity.Null;
-            Entity building = Entity.Null;
-
+            Entity building;
             if (em.HasComponent<SoeBuildingOwned>(entity))
             {
+                if (!em.HasComponent<Building>(entity)) return;
                 building = entity;
-                company = em.GetComponentData<SoeBuildingOwned>(building).m_Company;
             }
-            else if (em.HasComponent<SoeCompanyTag>(entity))
+            else if (!SoeCompanyLookup.IsOperatingCompany(em, entity, out building)
+                || !em.HasComponent<SoeBuildingOwned>(building))
             {
-                company = entity;
-                building = em.GetComponentData<SoeCompanyTag>(company).m_Building;
-            }
-            else if (em.HasComponent<Building>(entity))
-            {
-                Entity renterCompany = SoeCompanyLookup.FindCompanyOfBuilding(em, entity);
-                if (renterCompany != Entity.Null && em.HasComponent<SoeCompanyTag>(renterCompany))
-                {
-                    company = renterCompany;
-                    building = em.GetComponentData<SoeCompanyTag>(company).m_Building;
-                }
+                return;
             }
 
-            if (building == Entity.Null && company == Entity.Null) return;
-
+            SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
             SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
-
-            if (building != Entity.Null && em.Exists(building) && em.HasComponent<SoeBuildingOwned>(building))
+            long returned = System.Math.Max(0L, owned.m_Balance);
+            if (!TransferMath.TryAdd(treasury.m_Balance, returned, out long nextBalance))
             {
-                SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
-                if (company == Entity.Null) company = owned.m_Company;
-
-                long returned = 0L;
-                if (owned.m_Balance > 0L)
-                {
-                    if (TransferMath.TryAdd(treasury.m_Balance, owned.m_Balance, out long nb))
-                    {
-                        treasury.m_Balance = nb;
-                        treasury.m_LifetimeRemitted = SafeAdd(treasury.m_LifetimeRemitted, owned.m_Balance);
-                        em.SetComponentData(city, treasury);
-                        returned = owned.m_Balance;
-                    }
-                    else
-                    {
-                        Mod.Log?.Warn($"[SOE] revert skipped treasury merge for building {building.Index}: treasury overflow (balance={owned.m_Balance})");
-                    }
-                }
-
-                SoeLedger.Append(em, city, SoeLedgerEntry.KindRevert,
-                    SoeLedgerEntry.ScopeTreasury, building, returned, treasury.m_Balance);
-
-                em.RemoveComponent<SoeBuildingOwned>(building);
-            }
-            else
-            {
-                SoeLedger.Append(em, city, SoeLedgerEntry.KindRevert,
-                    SoeLedgerEntry.ScopeTreasury, building, 0L, treasury.m_Balance);
+                Mod.Log?.Warn($"[SOE] privatization deferred for building {building.Index}: treasury is full");
+                return;
             }
 
-            if (company != Entity.Null && em.Exists(company) && em.HasComponent<SoeCompanyTag>(company))
-            {
-                em.RemoveComponent<SoeCompanyTag>(company);
-            }
+            treasury.m_Balance = nextBalance;
+            treasury.m_LifetimeRemitted = SafeAdd(treasury.m_LifetimeRemitted, returned);
+            em.SetComponentData(city, treasury);
+            SoeLedger.Append(em, city, SoeLedgerEntry.KindRevert,
+                SoeLedgerEntry.ScopeTreasury, building, returned, treasury.m_Balance);
+
+            em.RemoveComponent<SoeBuildingOwned>(building);
+            SoeCompanyLookup.ClearCompanyTag(em, owned.m_Company, building);
         }
 
         private static long SafeAdd(long a, long b)

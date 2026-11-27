@@ -32,7 +32,7 @@ namespace StateOwnedEnterprise
         /// <summary>已决定但尚未转进国库的待上缴池（自动上缴关闭时累积）。</summary>
         public long m_PendingRemit;
 
-        /// <summary>上次结算所处的游戏日序号（按 128 帧/日 折算）。</summary>
+        /// <summary>上次结算所处的模拟日序号。</summary>
         public uint m_LastSettleDay;
 
         /// <summary>bit0=自动上缴(默认关闭) bit1=自动补亏(默认开启)。</summary>

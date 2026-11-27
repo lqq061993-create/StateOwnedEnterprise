@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 
 namespace StateOwnedEnterprise.Logic
 {
@@ -23,7 +24,7 @@ namespace StateOwnedEnterprise.Logic
         public static int CountSteps(long amount)
         {
             if (amount <= 0L) return 0;
-            long steps = (amount + MaxTransferPerStep - 1L) / MaxTransferPerStep;
+            long steps = 1L + (amount - 1L) / MaxTransferPerStep;
             if (steps > int.MaxValue) return int.MaxValue;
             return (int)steps;
         }
@@ -58,6 +59,10 @@ namespace StateOwnedEnterprise.Logic
             if (requested <= 0L || treasuryBalance <= 0L) return 0L;
             return requested > treasuryBalance ? treasuryBalance : requested;
         }
+
+        public static bool TryParseAmount(string text, out long amount) =>
+            long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out amount)
+            && amount > 0L;
 
         /// <summary>
         /// 加法溢出保护：a + b 是否会超出 Int64。溢出时拒绝而不是静默截断。

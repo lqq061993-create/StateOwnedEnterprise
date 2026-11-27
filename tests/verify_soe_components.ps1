@@ -1,5 +1,5 @@
 param(
-    [string]$GameInstallDir = 'D:\steam\steamapps\common\Cities Skylines II'
+    [string]$GameInstallDir = $env:CSII_GAMEPATH
 )
 
 # 国有企业 State-Owned Enterprise —— 自定义组件序列化校验
@@ -21,13 +21,8 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
     exit $LASTEXITCODE
 }
 
-$managed = $GameInstallDir
-if (Test-Path (Join-Path $GameInstallDir 'Game.dll')) { }
-elseif (Test-Path (Join-Path $GameInstallDir 'Cities2_Data\Managed\Game.dll')) {
-    $managed = Join-Path $GameInstallDir 'Cities2_Data\Managed'
-} else {
-    throw "Game.dll not found under '$GameInstallDir'"
-}
+. (Join-Path $PSScriptRoot '..\scripts\BuildEnvironment.ps1')
+$managed = Resolve-SoeManagedDir $GameInstallDir
 
 $dll = Join-Path $PSScriptRoot '..\dist\StateOwnedEnterprise.dll'
 if (-not (Test-Path -LiteralPath $dll)) { throw "Assembly not built: $dll" }
@@ -70,7 +65,7 @@ foreach ($t in $all) {
     $isSerializable = $false
     foreach ($iface in $t.Interfaces) {
         $n = $iface.InterfaceType.Name
-        if ($n -eq 'IComponentData' -or $n -eq 'IBufferElementData') { $isComponent = $true }
+        if ($n -in @('IComponentData', 'ICleanupComponentData', 'IBufferElementData')) { $isComponent = $true }
         if ($n -eq 'ISerializable') { $isSerializable = $true }
     }
     if (-not $isComponent) { continue }
