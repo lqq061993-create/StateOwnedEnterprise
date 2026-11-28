@@ -420,3 +420,24 @@ $ grep -rho 'SOE:[A-Z0-9_]*' ui/src | sed 's/SOE://' | sort -u | wc -l          
 ---
 
 *本报告由自动代码审查生成，结论仅覆盖 `defe58c` 的源码状态；所有「影响」判断均基于代码路径推演，未包含游戏内实测。*
+---
+
+## 附录 C · v0.2.2 修复状态（2026-11-28）
+
+本报告的全部 P1（3 项）与 P2（8 项）已在 `v0.2.2` 中修复，P3 按约定未处理。
+
+| 编号 | 修复方式 | 落点 |
+| --- | --- | --- |
+| P1-1 编制不可恢复 | `SoeEnterpriseEmployment` 新增 `m_VanillaMaxWorkers` 快照（组件版本 1→2，旧存档读不到则记 0＝未知，保持原行为）；接管时记录原版上限，写回条件改为「值不同就写」，私营化时恢复 | `Components/SoeEnterpriseEmployment.cs`、`Systems/SoeEmploymentSystem.cs:175-184`、`Systems/SoeConversionSystem.cs:392-425`、`:290-296` |
+| P1-2 复用原版枚举 | 改用模组私有因子 `(EfficiencyFactor)200`，只增删自身条目；旧存档里本模组写入的 `GateBypass`≈1.15 条目在首次应用时被认领改写 | 新增 `Systems/SoeEfficiency.cs`，`Systems/SoeEmploymentSystem.cs:502-535`、`Systems/SoeConversionSystem.cs:283-290` |
+| P1-3 准备金三口径 | 删除死代码 `ComputeReserve`/`FrameToDay` 及其断言，统一为「1 个月运营准备金」（本作一昼夜＝一经济月），文案与 README/mod.json 同步 | `Logic/DividendMath.cs:33`、`Localization.cs`、`tests/Soe.Tests.cs` |
+| P2-1 守恒断言 | 注释改为「回读自己刚写的组件本应恒等」，保留差额处理逻辑 | `Systems/SoeTransferSystem.cs:143-162` |
+| P2-2 重绑丢失 / 静默中止 | 重绑成功后立即持久化并转移 `SoeCompanyTag`；中止时写 `KindTransferCancelled` 流水并告警 | `Systems/SoeConversionSystem.cs:302-336`、`:508` |
+| P2-3 回收计入上缴 | 删除 `m_LifetimeRemitted` 累加 | `Systems/SoeCleanupSystem.cs:137-146` |
+| P2-4 反序列化不分支 | 6 个组件补未知版本告警与关键字段钳制（含负余额归零、失效 `m_Building` 置空） | `Components/*.cs` |
+| P2-5 兼容探针 | 删除恒真且无人读取的 `HasLedgerApi`；`PlayerMoney` 改精确签名；`GetWage` 探针改为实际调用的单参重载 | `Compatibility.cs` |
+| P2-6 静默取消 | 转账早退统一走 `CancelWithNotice`，经 `transferNotice` 绑定在面板显示 | `Systems/SoeTransferSystem.cs`、`Systems/SoeUISystem.cs` |
+| P2-7 版本漂移 | `Mod.ModVersion` 升 0.2.2 并由 `modVersion` 绑定驱动面板徽标；`mod.json`/`ui/mod.json`/README 同步 | `Mod.cs`、`ui/src/mods/soe-panel.tsx`、`mod.json`、`README.md` |
+| P2-8 账面利润 | 报表与面板加「账面数值（非游戏内现金）」标注，资金流不变 | `Localization.cs`、`ui/src/mods/soe-panel.tsx` |
+
+验证状态：`tests/run_tests.ps1` 159 项全通过；`build.ps1` 编译 27 个源文件通过（`dist/StateOwnedEnterprise.dll`，SHA256 `5EECFCF2…B7A7`）；`tests/verify_cecil.ps1` 34/34 游戏符号解析通过；`publish.ps1` 产出 5 个文件并已原地覆盖安装到本地 `Mods\StateOwnedEnterprise`（单一目录、无第二版本）。仍未进行游戏内实测，第 7 节的验收清单仍需人工执行。
