@@ -33,6 +33,13 @@ async function main() {
             actions.push(onSelect);
             return React.createElement("button", null, children);
         },
+        FloatingButton({ onSelect, selected }) {
+            actions.push(onSelect);
+            return React.createElement("button", { "data-selected": String(!!selected) }, "SOE");
+        },
+        Tooltip({ children }) {
+            return children;
+        },
         PanelSection({ children }) {
             return React.createElement("section", null, children);
         },
@@ -55,8 +62,11 @@ async function main() {
     const { default: register } = await import(pathToFileURL(path.resolve(bundlePath)).href);
     const originalSection = () => null;
     let SelectedSection;
+    let TopLeftButton;
     register({
-        append() {},
+        append(target, component) {
+            if (target === "GameTopLeft") TopLeftButton = component;
+        },
         extend(target, exported, extendExport) {
             assert.equal(target, modulePath);
             assert.equal(exported, "selectedInfoSectionComponents");
@@ -66,6 +76,12 @@ async function main() {
         },
     });
     assert.equal(typeof SelectedSection, "function");
+    assert.equal(typeof TopLeftButton, "function");
+    assert(nativeExports.has("FloatingButton"), "FloatingButton export missing from game UI");
+    assert(nativeExports.has("Tooltip"), "Tooltip export missing from game UI");
+    const topLeftHtml = renderToStaticMarkup(React.createElement(TopLeftButton));
+    assert.match(topLeftHtml, /<button/);
+    actions.length = 0;
 
     const building = { index: 23, version: 2 };
     const props = {
@@ -102,6 +118,17 @@ async function main() {
     assert.equal(actions.length, 1);
     actions.pop()();
     assert.deepEqual(triggers.pop(), ["soe", "revert", building]);
+
+    const ownedWithCash = renderSelection({ isOwned: true, canConvert: false, hasCompany: true, companyCash: 50000 });
+    assert.match(ownedWithCash, /50,000/);
+    assert.equal(actions.length, 3);
+    actions[0]();
+    assert.deepEqual(triggers.pop(), ["soe", "companyToSoe", building, "50000"]);
+    actions[1]();
+    assert.deepEqual(triggers.pop(), ["soe", "soeToCompany", building, "9223372036854775807"]);
+    actions[2]();
+    assert.deepEqual(triggers.pop(), ["soe", "revert", building]);
+    actions.length = 0;
 
     const readOnlyCompany = renderSelection({ isOwned: false, canConvert: false });
     assert.match(readOnlyCompany, /Game HUD/);

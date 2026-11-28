@@ -6,5 +6,6 @@
   <ItemGroup>
     <Compile Include="../Logic/TransferMath.cs" />
     <Compile Include="../Logic/DividendMath.cs" />
+    <Compile Include="../Logic/CompanyCashMath.cs" />
   </ItemGroup>
 </Project>

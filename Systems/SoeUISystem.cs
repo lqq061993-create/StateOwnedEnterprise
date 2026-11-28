@@ -103,6 +103,8 @@ namespace StateOwnedEnterprise
             AddBinding(new TriggerBinding<bool>(Group, "setAutoSubsidy", OnSetAutoSubsidy));
             AddBinding(new TriggerBinding<Entity>(Group, "convert", OnConvert));
             AddBinding(new TriggerBinding<Entity>(Group, "revert", OnRevert));
+            AddBinding(new TriggerBinding<Entity, string>(Group, "companyToSoe", (entity, amount) => RequestCompanyCashTransfer(entity, true, amount)));
+            AddBinding(new TriggerBinding<Entity, string>(Group, "soeToCompany", (entity, amount) => RequestCompanyCashTransfer(entity, false, amount)));
             AddBinding(new TriggerBinding(Group, "confirmPendingRemit", OnConfirmPendingRemit));
         }
 
@@ -157,6 +159,15 @@ namespace StateOwnedEnterprise
                 m_ConversionSystem.RequestRevert(entity);
                 m_ConversionSystem.FlushPending();
             }
+            m_ForceRefresh = true;
+        }
+
+        private void RequestCompanyCashTransfer(Entity entity, bool toSoe, string text)
+        {
+            if (m_ConversionSystem == null || !TransferMath.TryParseAmount(text, out long amount))
+                return;
+            m_ConversionSystem.RequestCompanyCashTransfer(entity, toSoe, amount);
+            m_ConversionSystem.FlushPending();
             m_ForceRefresh = true;
         }
 
@@ -289,6 +300,8 @@ namespace StateOwnedEnterprise
             sb.Append("\"company\":{\"index\":").Append(snap.Company.Index).Append(",\"version\":").Append(snap.Company.Version).Append("},");
             sb.Append("\"isOwned\":").Append(snap.IsOwned ? "true" : "false").Append(',');
             sb.Append("\"canConvert\":").Append(snap.CanConvert ? "true" : "false").Append(',');
+            sb.Append("\"hasCompany\":").Append(snap.HasCompany ? "true" : "false").Append(',');
+            sb.Append("\"companyCash\":").Append(snap.CompanyCash).Append(',');
             AppendAmount(sb, "balance", snap.Balance).Append(',');
             AppendAmount(sb, "reserve", snap.Reserve).Append(',');
             AppendAmount(sb, "arrears", snap.Arrears).Append(',');
@@ -312,13 +325,21 @@ namespace StateOwnedEnterprise
                     SoeBuildingOwned o = em.GetComponentData<SoeBuildingOwned>(building);
                     totalAssets += o.m_Balance;
                     long reserve = DividendMath.ComputeMonthlyReserve(o.m_LastMonthWage, o.m_LastPeriodCost);
+                    Entity company = o.m_Company;
+                    if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity prop) || prop != building)
+                    {
+                        company = SoeCompanyLookup.FindCompanyOfBuilding(em, building);
+                    }
+                    bool hasCompany = SoeCompanyLookup.TryGetCompanyCash(em, company, out int companyCash);
 
                     if (sb.Length > 1) sb.Append(',');
                     sb.Append('{');
                     sb.Append("\"building\":").Append(building.Index).Append(',');
                     sb.Append("\"version\":").Append(building.Version).Append(',');
-                    sb.Append("\"company\":").Append(o.m_Company.Index).Append(',');
-                    sb.Append("\"companyVersion\":").Append(o.m_Company.Version).Append(',');
+                    sb.Append("\"company\":").Append(company.Index).Append(',');
+                    sb.Append("\"companyVersion\":").Append(company.Version).Append(',');
+                    sb.Append("\"hasCompany\":").Append(hasCompany ? "true" : "false").Append(',');
+                    sb.Append("\"companyCash\":").Append(companyCash).Append(',');
                     AppendAmount(sb, "balance", o.m_Balance).Append(',');
                     AppendAmount(sb, "reserve", reserve).Append(',');
                     AppendAmount(sb, "lastProfit", o.m_LastMonthProfit).Append(',');

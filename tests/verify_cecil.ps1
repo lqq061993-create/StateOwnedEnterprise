@@ -54,6 +54,10 @@ $required = @(
     @{ Type = 'Game.Common.Deleted';           Member = $null },
     @{ Type = 'Game.Prefabs.PrefabRef';        Member = 'm_Prefab' },
     @{ Type = 'Game.Prefabs.CompanyObject';    Member = $null },
+    @{ Type = 'Game.Economy.Resources';        Member = 'm_Amount' },
+    @{ Type = 'Game.Economy.Resource';         Member = 'Money' },
+    @{ Type = 'Game.Economy.EconomyUtils';     Member = 'GetResources' },
+    @{ Type = 'Game.Economy.EconomyUtils';     Member = 'AddResources' },
     @{ Type = 'Game.Serialization.SaveGameSystem'; Member = $null },
     @{ Type = 'Game.UpdateSystem'; Member = 'UpdateBefore' },
     @{ Type = 'Unity.Entities.ICleanupComponentData'; Member = $null }

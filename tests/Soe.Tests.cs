@@ -30,6 +30,8 @@ namespace StateOwnedEnterprise.Tests
             TestTransferMath();
             Console.WriteLine("=== DividendMath ===");
             TestDividendMath();
+            Console.WriteLine("=== CompanyCashMath ===");
+            TestCompanyCashMath();
             Console.WriteLine("=== FormatMoney ===");
             TestFormatMoney();
 
@@ -358,6 +360,34 @@ namespace StateOwnedEnterprise.Tests
             CheckEq(lossDays, ushort.MaxValue, "daysInLoss saturates at ushort.MaxValue");
             CheckEq(wageMul, 5500, "Alert tier still steps wage down");
             CheckEq(prod, 60, "Alert tier still steps production down");
+        }
+
+        private static void TestCompanyCashMath()
+        {
+            Check(CompanyCashMath.ComputeCompanyToSoe(50_000L, 120_000, 10_000L, out long a1), "company->soe ok");
+            CheckEq(a1, 50_000L, "company->soe exact amount");
+
+            Check(CompanyCashMath.ComputeCompanyToSoe(500_000L, 120_000, 10_000L, out long a2), "company->soe clamps to cash");
+            CheckEq(a2, 120_000L, "company->soe clamped amount");
+
+            Check(!CompanyCashMath.ComputeCompanyToSoe(10_000L, 0, 10_000L, out _), "company->soe zero cash rejected");
+            Check(!CompanyCashMath.ComputeCompanyToSoe(10_000L, -500, 10_000L, out _), "company->soe negative cash rejected");
+            Check(!CompanyCashMath.ComputeCompanyToSoe(0L, 10_000, 10_000L, out _), "company->soe zero request rejected");
+
+            Check(CompanyCashMath.ComputeCompanyToSoe(1_000L, 1_000, long.MaxValue - 300L, out long a3), "company->soe clamps to Int64 room");
+            CheckEq(a3, 300L, "company->soe Int64 room amount");
+            Check(!CompanyCashMath.ComputeCompanyToSoe(1_000L, 1_000, long.MaxValue, out _), "company->soe full Int64 rejected");
+
+            Check(CompanyCashMath.ComputeSoeToCompany(80_000L, 200_000L, 50_000, out int b1), "soe->company ok");
+            CheckEq(b1, 80_000L, "soe->company exact amount");
+
+            Check(CompanyCashMath.ComputeSoeToCompany(500_000L, 120_000L, 50_000, out int b2), "soe->company clamps to soeBalance");
+            CheckEq(b2, 120_000L, "soe->company clamped amount");
+
+            Check(CompanyCashMath.ComputeSoeToCompany(1_000L, 5_000L, int.MaxValue - 250, out int b3), "soe->company clamps to Int32 headroom");
+            CheckEq(b3, 250L, "soe->company Int32 headroom");
+            Check(!CompanyCashMath.ComputeSoeToCompany(1_000L, 5_000L, int.MaxValue, out _), "soe->company full Int32 rejected");
+            Check(!CompanyCashMath.ComputeSoeToCompany(1_000L, 0L, 0, out _), "soe->company zero balance rejected");
         }
 
         private static void TestFormatMoney()

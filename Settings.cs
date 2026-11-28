@@ -16,12 +16,12 @@ namespace StateOwnedEnterprise
         }
 
         /// <summary>默认上缴比例（0-100）。</summary>
-        [SettingsUISlider(min = 0, max = 100, step = 5, unit = "%")]
+        [SettingsUISlider(min = 0, max = 100, step = 5, unit = Game.UI.Unit.kPercentage)]
         [SettingsUISection("soe_general")]
         public int DefaultDividendRate { get; set; }
 
         /// <summary>默认工资倍率（50-200%）。</summary>
-        [SettingsUISlider(min = 50, max = 200, step = 5, unit = "%")]
+        [SettingsUISlider(min = 50, max = 200, step = 5, unit = Game.UI.Unit.kPercentage)]
         [SettingsUISection("soe_general")]
         public int DefaultWageMultiplierPercent { get; set; }
 

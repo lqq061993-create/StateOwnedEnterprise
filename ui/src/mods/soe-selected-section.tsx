@@ -15,6 +15,8 @@ export interface SoeSelectedSectionProps {
     company: Entity;
     isOwned: boolean;
     canConvert: boolean;
+    hasCompany?: boolean;
+    companyCash?: number;
     balance: string;
     reserve: string;
     arrears: string;
@@ -28,6 +30,9 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
 
     // Keep the game's selection panel renderable if its UI API changes.
     if (!Button || !PanelSection || !PanelSectionRow) return null;
+
+    const companyCash = typeof props.companyCash === "number" ? props.companyCash : 0;
+    const hasBalance = props.balance !== "0" && !props.balance.startsWith("-");
 
     return (
         <PanelSection disableFocus>
@@ -47,6 +52,13 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
                         right={formatMoney(props.balance)}
                         subRow
                     />
+                    {props.hasCompany && (
+                        <PanelSectionRow
+                            left={t("SOE:COMPANY_CASH", "Company cash")}
+                            right={formatMoney(companyCash)}
+                            subRow
+                        />
+                    )}
                     <PanelSectionRow
                         left={t("SOE:RESERVE_30D", "30d reserve")}
                         right={formatMoney(props.reserve)}
@@ -69,6 +81,30 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = (props) => 
                             left={t("SOE:DAYS_IN_LOSS", "Loss streak")}
                             right={`${props.daysInLoss} ${t("SOE:PERIOD_UNIT", "periods")}`}
                             subRow
+                        />
+                    )}
+                    {props.hasCompany && (
+                        <PanelSectionRow
+                            left={
+                                <Button
+                                    variant="default"
+                                    disabled={companyCash <= 0}
+                                    onSelect={() =>
+                                        trigger(GROUP, "companyToSoe", props.building, String(Math.max(0, companyCash)))
+                                    }
+                                >
+                                    {t("SOE:ALL_TO_SOE", "All -> SOE")}
+                                </Button>
+                            }
+                            right={
+                                <Button
+                                    variant="default"
+                                    disabled={!hasBalance}
+                                    onSelect={() => trigger(GROUP, "soeToCompany", props.building, props.balance)}
+                                >
+                                    {t("SOE:ALL_TO_COMPANY", "All -> Company")}
+                                </Button>
+                            }
                         />
                     )}
                 </>

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { bindValue, useValue } from "cs2/api";
 
 const GROUP = "soe";
@@ -21,6 +22,33 @@ export const ledgerJson$ = bindValue<string>(GROUP, "ledgerJson", "[]");
 export const selectedBuildingJson$ = bindValue<string>(GROUP, "selectedBuildingJson", "null");
 export const enablePanelHotkey$ = bindValue<boolean>(GROUP, "enablePanelHotkey", true);
 
+let panelOpenState = false;
+const panelOpenListeners = new Set<(open: boolean) => void>();
+
+export function setPanelOpen(next: boolean | ((prev: boolean) => boolean)): void {
+    const resolved = typeof next === "function" ? next(panelOpenState) : next;
+    if (resolved === panelOpenState) return;
+    panelOpenState = resolved;
+    panelOpenListeners.forEach((listener) => listener(panelOpenState));
+}
+
+export function togglePanelOpen(): void {
+    setPanelOpen((prev) => !prev);
+}
+
+export function usePanelOpen(): [boolean, (next: boolean | ((prev: boolean) => boolean)) => void] {
+    const [open, setOpen] = useState(panelOpenState);
+    useEffect(() => {
+        setOpen(panelOpenState);
+        const listener = (value: boolean) => setOpen(value);
+        panelOpenListeners.add(listener);
+        return () => {
+            panelOpenListeners.delete(listener);
+        };
+    }, []);
+    return [open, setPanelOpen];
+}
+
 export interface EntityRef {
     index: number;
     version: number;
@@ -31,6 +59,8 @@ export interface SelectedBuildingInfo {
     company: EntityRef;
     isOwned: boolean;
     canConvert: boolean;
+    hasCompany: boolean;
+    companyCash: number;
     balance: string;
     reserve: string;
     arrears: string;
@@ -43,6 +73,8 @@ export interface SoeCompany {
     version: number;
     company: number;
     companyVersion: number;
+    hasCompany: boolean;
+    companyCash: number;
     balance: string;
     reserve: string;
     lastProfit: string;
@@ -76,6 +108,8 @@ export const LEDGER_KIND_FALLBACK: Record<number, string> = {
     8: "转为国企",
     9: "清理并回",
     10: "转回私营",
+    11: "公司转入国企",
+    12: "国企拨付公司",
 };
 
 export function parseCompanies(json: string): SoeCompany[] {

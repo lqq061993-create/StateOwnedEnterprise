@@ -14,6 +14,8 @@ namespace StateOwnedEnterprise.Systems
         public Entity Company;
         public bool IsOwned;
         public bool CanConvert;
+        public bool HasCompany;
+        public int CompanyCash;
         public long Balance;
         public long Reserve;
         public long Arrears;
@@ -22,7 +24,7 @@ namespace StateOwnedEnterprise.Systems
     }
 
     /// <summary>
-    /// 建筑选中面板（SelectedInfoPanel）中间件区块：显示当前选中经营建筑/国企的状态并支持一键转换。
+    /// 建筑选中面板（SelectedInfoPanel）中间件区块：显示当前选中经营建筑/国企的状态并支持一键转换及账户互转。
     /// </summary>
     [Preserve]
     public partial class SoeSelectedInfoSection : InfoSectionBase
@@ -33,6 +35,8 @@ namespace StateOwnedEnterprise.Systems
         private Entity m_Company;
         private bool m_IsOwned;
         private bool m_CanConvert;
+        private bool m_HasCompany;
+        private int m_CompanyCash;
         private long m_Balance;
         private long m_Reserve;
         private long m_Arrears;
@@ -54,6 +58,8 @@ namespace StateOwnedEnterprise.Systems
             m_Company = Entity.Null;
             m_IsOwned = false;
             m_CanConvert = false;
+            m_HasCompany = false;
+            m_CompanyCash = 0;
             m_Balance = 0L;
             m_Reserve = 0L;
             m_Arrears = 0L;
@@ -72,6 +78,8 @@ namespace StateOwnedEnterprise.Systems
                     || snap.Company != m_Company
                     || snap.IsOwned != m_IsOwned
                     || snap.CanConvert != m_CanConvert
+                    || snap.HasCompany != m_HasCompany
+                    || snap.CompanyCash != m_CompanyCash
                     || snap.Balance != m_Balance
                     || snap.Reserve != m_Reserve
                     || snap.Arrears != m_Arrears
@@ -101,6 +109,8 @@ namespace StateOwnedEnterprise.Systems
             m_Company = m_PendingSnap.Company;
             m_IsOwned = m_PendingSnap.IsOwned;
             m_CanConvert = m_PendingSnap.CanConvert;
+            m_HasCompany = m_PendingSnap.HasCompany;
+            m_CompanyCash = m_PendingSnap.CompanyCash;
             m_Balance = m_PendingSnap.Balance;
             m_Reserve = m_PendingSnap.Reserve;
             m_Arrears = m_PendingSnap.Arrears;
@@ -118,6 +128,10 @@ namespace StateOwnedEnterprise.Systems
             writer.Write(m_IsOwned);
             writer.PropertyName("canConvert");
             writer.Write(m_CanConvert);
+            writer.PropertyName("hasCompany");
+            writer.Write(m_HasCompany);
+            writer.PropertyName("companyCash");
+            writer.Write(m_CompanyCash);
             writer.PropertyName("balance");
             writer.Write(SoeUISystem.AmountText(m_Balance));
             writer.PropertyName("reserve");
@@ -139,10 +153,17 @@ namespace StateOwnedEnterprise.Systems
             if (em.HasComponent<Building>(selected) && em.HasComponent<SoeBuildingOwned>(selected))
             {
                 SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(selected);
+                Entity company = owned.m_Company;
+                if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity prop) || prop != selected)
+                {
+                    company = SoeCompanyLookup.FindCompanyOfBuilding(em, selected);
+                }
                 snap.Building = selected;
-                snap.Company = owned.m_Company;
+                snap.Company = company;
                 snap.IsOwned = true;
                 snap.CanConvert = false;
+                snap.HasCompany = SoeCompanyLookup.TryGetCompanyCash(em, company, out int cash);
+                snap.CompanyCash = cash;
                 snap.Balance = owned.m_Balance;
                 snap.Reserve = DividendMath.ComputeMonthlyReserve(owned.m_LastMonthWage, owned.m_LastPeriodCost);
                 snap.Arrears = owned.m_Arrears;
@@ -155,6 +176,8 @@ namespace StateOwnedEnterprise.Systems
             {
                 snap.Building = compBuilding;
                 snap.Company = selected;
+                snap.HasCompany = SoeCompanyLookup.TryGetCompanyCash(em, selected, out int cash);
+                snap.CompanyCash = cash;
                 if (em.HasComponent<SoeBuildingOwned>(compBuilding))
                 {
                     SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(compBuilding);
@@ -183,6 +206,8 @@ namespace StateOwnedEnterprise.Systems
                     snap.Company = renter;
                     snap.IsOwned = false;
                     snap.CanConvert = true;
+                    snap.HasCompany = SoeCompanyLookup.TryGetCompanyCash(em, renter, out int cash);
+                    snap.CompanyCash = cash;
                     return true;
                 }
             }

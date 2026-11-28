@@ -185,6 +185,8 @@ namespace StateOwnedEnterprise
             ("SOE:LEDGER_KIND_8",      "Nationalize",                     "转为国企",                         "轉為國企"),
             ("SOE:LEDGER_KIND_9",      "Cleanup",                         "清理并回",                         "清理併回"),
             ("SOE:LEDGER_KIND_10",     "Privatize",                       "转回私营",                         "轉回私營"),
+            ("SOE:LEDGER_KIND_11",     "Company -> SOE",                  "公司转入国企",                     "公司轉入國企"),
+            ("SOE:LEDGER_KIND_12",     "SOE -> Company",                  "国企拨付公司",                     "國企撥付公司"),
             ("SOE:CONVERT",            "Nationalize",                     "转为国企",                         "轉為國企"),
             ("SOE:REVERT",             "Privatize",                       "转回私营",                         "轉回私營"),
             ("SOE:AUTO_REMIT",         "Auto remit (off by default)",     "自动上缴（默认关闭）",             "自動上繳（預設關閉）"),
@@ -229,6 +231,13 @@ namespace StateOwnedEnterprise
                                        "注：自 0.1 起报表为累计口径。",
                                        "註：自 0.1 起報表為累計口徑。"),
             ("SOE:SECTION_TITLE",      "State-Owned Enterprise",          "国有企业",                         "國營企業"),
+            ("SOE:COMPANY_CASH",       "Company cash",                    "公司资金",                         "公司資金"),
+            ("SOE:COMPANY_TO_SOE",     "Move to SOE",                     "转入国企",                         "轉入國企"),
+            ("SOE:SOE_TO_COMPANY",     "Move to company",                 "转给公司",                         "轉給公司"),
+            ("SOE:ALL_TO_SOE",         "All -> SOE",                      "全转国企",                         "全轉國企"),
+            ("SOE:ALL_TO_COMPANY",     "All -> Company",                  "全转公司",                         "全轉公司"),
+            ("SOE:ACCOUNT_TRANSFER_AMT","Transfer amount",                "互转金额",                         "互轉金額"),
+            ("SOE:TOPLEFT_TOOLTIP",    "State-Owned Enterprises (Alt+E)", "国有企业国库与管理面板 (Alt+E)",   "國營企業國庫與管理面板 (Alt+E)"),
         };
     }
 

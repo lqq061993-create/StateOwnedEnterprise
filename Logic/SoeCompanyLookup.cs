@@ -1,6 +1,7 @@
 using Game.Buildings;
 using Game.Common;
 using Game.Companies;
+using Game.Economy;
 using Unity.Entities;
 
 namespace StateOwnedEnterprise
@@ -102,6 +103,22 @@ namespace StateOwnedEnterprise
             {
                 em.RemoveComponent<SoeCompanyTag>(company);
             }
+        }
+
+        /// <summary>
+        /// 读取公司原版现金余额（DynamicBuffer&lt;Resources&gt; 中的 Resource.Money）。
+        /// </summary>
+        public static bool TryGetCompanyCash(EntityManager em, Entity company, out int cash)
+        {
+            cash = 0;
+            if (company == Entity.Null || !em.Exists(company) || em.HasComponent<Deleted>(company))
+                return false;
+            if (!em.HasBuffer<Resources>(company))
+                return false;
+
+            DynamicBuffer<Resources> resources = em.GetBuffer<Resources>(company, true);
+            cash = EconomyUtils.GetResources(Resource.Money, resources);
+            return true;
         }
     }
 }
