@@ -10,7 +10,7 @@ namespace StateOwnedEnterprise
     public sealed class Mod : IMod
     {
         public const string ModName = "StateOwnedEnterprise";
-        public const string ModVersion = "0.2.0";
+        public const string ModVersion = "0.2.1";
 
         /// <summary>已核对的游戏构建。</summary>
         public const string TargetGameVersion = "1.6.4f1";
@@ -45,8 +45,6 @@ namespace StateOwnedEnterprise
             updateSystem.UpdateAt<SoeEconomySystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<SoeTransferSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<SoeConversionSystem>(SystemUpdatePhase.GameSimulation);
-            // SelectedInfoUISystem drives this section via AddMiddleSection.
-            updateSystem.World.GetOrCreateSystemManaged<SoeSelectedInfoSection>();
             updateSystem.UpdateAt<SoeUISystem>(SystemUpdatePhase.UIUpdate);
 
             if (Settings.DetectConflicts)

@@ -2,6 +2,7 @@ using Game;
 using Game.Buildings;
 using Game.Common;
 using Game.Simulation;
+using Game.Tools;
 using StateOwnedEnterprise.Logic;
 using Unity.Collections;
 using Unity.Entities;
@@ -47,6 +48,18 @@ namespace StateOwnedEnterprise.Systems
                 {
                     Entity building = ownedEntities[i];
                     SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
+
+                    // 关键防护：移动/升级/拆除预览等 Temp 复制实体绝不能回收余额或改写真实公司的 Tag（防刷钱与关联串位）
+                    if (em.HasComponent<Temp>(building))
+                    {
+                        em.RemoveComponent<SoeBuildingOwned>(building);
+                        if (em.HasComponent<SoeEnterpriseEmployment>(building))
+                            em.RemoveComponent<SoeEnterpriseEmployment>(building);
+                        if (em.HasBuffer<SoeProtectedEmployee>(building))
+                            em.RemoveComponent<SoeProtectedEmployee>(building);
+                        continue;
+                    }
+
                     if (em.HasComponent<Deleted>(building) || !em.HasComponent<Building>(building))
                     {
                         if (owned.m_Balance > 0L && !TryRecoverBalance(em, city, building, owned.m_Balance))
@@ -91,8 +104,14 @@ namespace StateOwnedEnterprise.Systems
                 for (int i = 0; i < tagEntities.Length; i++)
                 {
                     Entity company = tagEntities[i];
+                    if (em.HasComponent<Temp>(company))
+                    {
+                        em.RemoveComponent<SoeCompanyTag>(company);
+                        continue;
+                    }
                     SoeCompanyTag tag = em.GetComponentData<SoeCompanyTag>(company);
                     if (tag.m_Building == Entity.Null || !em.Exists(tag.m_Building)
+                        || em.HasComponent<Temp>(tag.m_Building)
                         || !em.HasComponent<SoeBuildingOwned>(tag.m_Building)
                         || em.GetComponentData<SoeBuildingOwned>(tag.m_Building).m_Company != company)
                     {

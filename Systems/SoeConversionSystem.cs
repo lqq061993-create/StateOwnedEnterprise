@@ -6,6 +6,7 @@ using Game.Common;
 using Game.Companies;
 using Game.Economy;
 using Game.Simulation;
+using Game.Tools;
 using StateOwnedEnterprise.Logic;
 using Unity.Collections;
 using Unity.Entities;
@@ -185,7 +186,7 @@ namespace StateOwnedEnterprise.Systems
                         TransferTreasurySoe(action.Target, false, action.Amount, city);
                         break;
                     case SoeActionKind.SetCustomMaxWorkers:
-                        SetCustomMaxWorkers(action.Target, action.IntArg);
+                        SetCustomMaxWorkers(action.Target, action.IntArg, city);
                         break;
                     case SoeActionKind.SetAutoRemit:
                         SetTreasuryFlag(city, SoeTreasury.FlagAutoRemit, action.BoolArg);
@@ -210,7 +211,9 @@ namespace StateOwnedEnterprise.Systems
         private void Convert(Entity entity, Entity city)
         {
             EntityManager em = EntityManager;
-            if (entity == Entity.Null || !em.Exists(entity) || em.HasComponent<Deleted>(entity)) return;
+            if (entity == Entity.Null || !em.Exists(entity) || em.HasComponent<Deleted>(entity)
+                || em.HasComponent<Destroyed>(entity) || em.HasComponent<Temp>(entity))
+                return;
 
             Entity company = entity;
             if (!em.HasComponent<CompanyData>(company))
@@ -221,6 +224,7 @@ namespace StateOwnedEnterprise.Systems
             }
 
             if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity building)) return;
+            if (em.HasComponent<Temp>(building) || em.HasComponent<Destroyed>(building)) return;
             if (em.HasComponent<SoeBuildingOwned>(building)) return;
 
             SoeBuildingOwned owned = SoeBuildingOwned.CreateDefault(company, SoeClock.GetCurrentDay(World));
@@ -385,7 +389,7 @@ namespace StateOwnedEnterprise.Systems
             }
         }
 
-        private void SetCustomMaxWorkers(Entity target, int requested)
+        private void SetCustomMaxWorkers(Entity target, int requested, Entity city)
         {
             EntityManager em = EntityManager;
             if (!TryResolveOwnedBuilding(em, target, out Entity building)) return;
@@ -406,7 +410,9 @@ namespace StateOwnedEnterprise.Systems
             Entity company = ResolveBoundCompany(em, building, ref owned);
             if (company != Entity.Null && em.HasComponent<WorkProvider>(company))
             {
-                int protectedCount = em.HasBuffer<SoeProtectedEmployee>(building)
+                bool ironRiceBowl = !em.HasComponent<SoeCityPolicies>(city)
+                    || em.GetComponentData<SoeCityPolicies>(city).Has(SoeCityPolicies.FlagIronRiceBowl);
+                int protectedCount = (ironRiceBowl && em.HasBuffer<SoeProtectedEmployee>(building))
                     ? em.GetBuffer<SoeProtectedEmployee>(building, true).Length
                     : 0;
                 WorkProvider wp = em.GetComponentData<WorkProvider>(company);
@@ -477,7 +483,9 @@ namespace StateOwnedEnterprise.Systems
         private static bool TryResolveOwnedBuilding(EntityManager em, Entity entity, out Entity building)
         {
             building = Entity.Null;
-            if (entity == Entity.Null || !em.Exists(entity) || em.HasComponent<Deleted>(entity)) return false;
+            if (entity == Entity.Null || !em.Exists(entity) || em.HasComponent<Deleted>(entity)
+                || em.HasComponent<Destroyed>(entity) || em.HasComponent<Temp>(entity))
+                return false;
 
             if (em.HasComponent<SoeBuildingOwned>(entity) && em.HasComponent<Building>(entity))
             {
@@ -486,6 +494,8 @@ namespace StateOwnedEnterprise.Systems
             }
 
             if (SoeCompanyLookup.IsOperatingCompany(em, entity, out Entity prop)
+                && !em.HasComponent<Temp>(prop)
+                && !em.HasComponent<Destroyed>(prop)
                 && em.HasComponent<SoeBuildingOwned>(prop))
             {
                 building = prop;

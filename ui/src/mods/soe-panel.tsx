@@ -219,7 +219,7 @@ export const SoePanel: React.FC = () => {
             <div style={styles.header}>
                 <div style={styles.headerTitleWrap}>
                     <span style={styles.title}>{t("SOE:PANEL_TITLE", "State-Owned Enterprises")}</span>
-                    <span style={styles.versionBadge}>v0.2.0</span>
+                    <span style={styles.versionBadge}>v0.2.1</span>
                 </div>
                 <button style={styles.close} onClick={() => setOpen(false)}>×</button>
             </div>

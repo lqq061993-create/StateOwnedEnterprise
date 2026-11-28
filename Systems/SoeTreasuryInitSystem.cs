@@ -1,5 +1,6 @@
 using Game;
 using Game.City;
+using Game.SceneFlow;
 using Game.Serialization;
 using Game.Simulation;
 using Unity.Entities;
@@ -26,13 +27,14 @@ namespace StateOwnedEnterprise.Systems
         [Preserve]
         protected override void OnUpdate()
         {
+            if (GameManager.instance == null || GameManager.instance.gameMode != GameMode.Game) return;
             Entity city = m_CitySystem.City;
             EnsureInitialized(EntityManager, city);
         }
 
         public static void EnsureInitialized(EntityManager em, Entity city)
         {
-            if (city == Entity.Null || !em.Exists(city)) return;
+            if (city == Entity.Null || !em.Exists(city) || !em.HasComponent<PlayerMoney>(city)) return;
 
             if (!em.HasComponent<SoeTreasury>(city))
             {

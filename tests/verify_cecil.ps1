@@ -131,6 +131,9 @@ foreach ($t in $ownTypes) {
 # The game's built-in ValueWriters does not register Int64. Default long bindings
 # throw during OnCreate even though the mod compiles.
 $uiSystem = $asm.MainModule.GetType('StateOwnedEnterprise.SoeUISystem')
+if ($null -ne $asm.MainModule.GetType('StateOwnedEnterprise.Systems.SoeSelectedInfoSection')) {
+    [void]$errors.Add('SoeSelectedInfoSection (InfoSectionBase) must NOT exist in assembly (Cohtml TypeEnd crash guard).')
+}
 $uiCreate = $uiSystem.Methods | Where-Object Name -eq 'OnCreate'
 foreach ($instruction in $uiCreate.Body.Instructions) {
     if ($instruction.OpCode.Name -ne 'newobj') { continue }

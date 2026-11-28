@@ -32,6 +32,7 @@ namespace StateOwnedEnterprise.Systems
     {
         private const int RunIntervalFrames = 16;
         private const int MaxHiresPerCompanyPerPass = 8;
+        private const int MaxCandidatesScanPerPass = 256;
 
         private CitySystem m_CitySystem;
         private EntityQuery m_OwnedQuery;
@@ -94,6 +95,7 @@ namespace StateOwnedEnterprise.Systems
 
             NativeArray<Entity> unemployedPool = default;
             int poolCursor = 0;
+            int scanBudget = MaxCandidatesScanPerPass;
             bool poolCreated = false;
 
             try
@@ -101,16 +103,20 @@ namespace StateOwnedEnterprise.Systems
                 for (int i = 0; i < buildings.Length; i++)
                 {
                     Entity building = buildings[i];
-                    if (!em.Exists(building) || em.HasComponent<Deleted>(building)) continue;
+                    if (!em.Exists(building) || em.HasComponent<Deleted>(building)
+                        || em.HasComponent<Destroyed>(building) || em.HasComponent<Temp>(building))
+                        continue;
 
                     ApplyEfficiencyPolicy(em, building, efficiencyBoost);
 
                     SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
                     Entity company = owned.m_Company;
-                    if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity prop) || prop != building)
+                    if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity prop)
+                        || prop != building || em.HasComponent<Temp>(company))
                     {
                         company = SoeCompanyLookup.FindCompanyOfBuilding(em, building);
-                        if (company == Entity.Null || !SoeCompanyLookup.IsOperatingCompany(em, company, out prop) || prop != building)
+                        if (company == Entity.Null || em.HasComponent<Temp>(company)
+                            || !SoeCompanyLookup.IsOperatingCompany(em, company, out prop) || prop != building)
                             continue;
                     }
 
@@ -152,10 +158,11 @@ namespace StateOwnedEnterprise.Systems
                         if (!ContainsWorker(roster, w))
                         {
                             byte shift = em.HasComponent<Worker>(w) ? (byte)em.GetComponentData<Worker>(w).m_Shift : (byte)Workshift.Day;
+                            byte lvl = employees[e].m_Level > 4 ? (byte)4 : employees[e].m_Level;
                             roster.Add(new SoeProtectedEmployee
                             {
                                 m_Worker = w,
-                                m_Level = employees[e].m_Level,
+                                m_Level = lvl,
                                 m_Shift = shift,
                             });
                         }
@@ -212,15 +219,17 @@ namespace StateOwnedEnterprise.Systems
                                     RemoveEmployeeFromBuffer(em.GetBuffer<Employee>(oldWorkplace), w);
                                 }
 
-                                byte restoreLevel = entry.m_Level;
+                                byte restoreLevel = entry.m_Level > 4 ? (byte)4 : entry.m_Level;
                                 if (!ContainsEmployee(employees, w))
                                 {
                                     int picked = PickOpenWorkplaceLevel(ref restoreSlots, restoreLevel);
-                                    if (picked >= 0)
+                                    if (picked < 0)
                                     {
-                                        restoreLevel = (byte)picked;
-                                        restoreSlots[picked]--;
+                                        // 尚无对应学历空缺槽位：等待编制扩展生效后再复岗，避免刚复岗即被 WorkProviderSystem 裁撤
+                                        continue;
                                     }
+                                    restoreLevel = (byte)picked;
+                                    restoreSlots[picked]--;
                                 }
 
                                 CancelPendingJobSeeker(em, w);
@@ -282,8 +291,10 @@ namespace StateOwnedEnterprise.Systems
                                 }
 
                                 int hired = 0;
-                                while (hired < MaxHiresPerCompanyPerPass && hired < openSlots && remainingSlots.TotalCount > 0 && poolCursor < unemployedPool.Length)
+                                while (hired < MaxHiresPerCompanyPerPass && hired < openSlots && remainingSlots.TotalCount > 0
+                                    && poolCursor < unemployedPool.Length && scanBudget > 0)
                                 {
+                                    scanBudget--;
                                     Entity candidate = unemployedPool[poolCursor++];
                                     if (!IsEligibleUnemployed(em, candidate, out byte eduLevel)) continue;
 
@@ -448,7 +459,10 @@ namespace StateOwnedEnterprise.Systems
             {
                 em.AddComponent<Deleted>(hjs.m_Seeker);
             }
-            em.SetComponentEnabled<HasJobSeeker>(citizen, false);
+            if (em.IsComponentEnabled<HasJobSeeker>(citizen))
+            {
+                em.SetComponentEnabled<HasJobSeeker>(citizen, false);
+            }
         }
 
         private static void RemoveEmployeeFromBuffer(DynamicBuffer<Employee> buf, Entity worker)
@@ -503,7 +517,10 @@ namespace StateOwnedEnterprise.Systems
             {
                 if (idx >= 0)
                 {
-                    buf[idx] = new Efficiency(EfficiencyFactor.GateBypass, 1.15f);
+                    if (Math.Abs(buf[idx].m_Efficiency - 1.15f) > 0.001f)
+                    {
+                        buf[idx] = new Efficiency(EfficiencyFactor.GateBypass, 1.15f);
+                    }
                 }
                 else
                 {

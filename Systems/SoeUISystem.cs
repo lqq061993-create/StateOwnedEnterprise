@@ -256,7 +256,6 @@ namespace StateOwnedEnterprise
             if (m_ConversionSystem != null && m_ConversionSystem.FlushPending())
             {
                 m_ForceRefresh = true;
-                m_SelectedInfoUISystem?.SetDirty();
             }
 
             SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
@@ -326,22 +325,38 @@ namespace StateOwnedEnterprise
         {
             int raw = m_UnemployedQuery.CalculateEntityCount();
             if (raw <= 0) return 0;
-            // 避免大城市每 15 帧扫几十万市民：上限采样或小城精确统计
-            if (raw > 4096) return raw;
-            int eligible = 0;
+
+            const int MaxSample = 2048;
             using NativeArray<Entity> arr = m_UnemployedQuery.ToEntityArray(Allocator.Temp);
-            for (int i = 0; i < arr.Length; i++)
+            if (arr.Length <= 4096)
             {
-                if (SoeEmploymentSystem.IsEligibleUnemployed(em, arr[i], out _))
-                    eligible++;
+                int eligible = 0;
+                for (int i = 0; i < arr.Length; i++)
+                {
+                    if (SoeEmploymentSystem.IsEligibleUnemployed(em, arr[i], out _))
+                        eligible++;
+                }
+                return eligible;
             }
-            return eligible;
+
+            int sampled = 0;
+            int step = arr.Length / MaxSample;
+            if (step < 1) step = 1;
+            int sampleChecked = 0;
+            for (int i = 0; i < arr.Length && sampleChecked < MaxSample; i += step)
+            {
+                sampleChecked++;
+                if (SoeEmploymentSystem.IsEligibleUnemployed(em, arr[i], out _))
+                    sampled++;
+            }
+            if (sampleChecked <= 0) return 0;
+            return (int)Math.Round(arr.Length * ((double)sampled / sampleChecked));
         }
 
         private string BuildSelectedBuildingJson(EntityManager em)
         {
             Entity selected = m_SelectedInfoUISystem != null ? m_SelectedInfoUISystem.selectedEntity : Entity.Null;
-            if (!SoeSelectedInfoSection.TryInspectEntity(em, selected, out SoeSelectedSnapshot snap))
+            if (!SoeBuildingInspector.TryInspectEntity(em, selected, out SoeSelectedSnapshot snap))
             {
                 return "null";
             }
@@ -390,7 +405,7 @@ namespace StateOwnedEnterprise
                     bool hasCompany = SoeCompanyLookup.TryGetCompanyCash(em, company, out int companyCash);
 
                     SoeSelectedSnapshot empSnap = default;
-                    SoeSelectedInfoSection.FillEmploymentStats(em, building, company, ref empSnap);
+                    SoeBuildingInspector.FillEmploymentStats(em, building, company, ref empSnap);
                     totalProtected += empSnap.ProtectedCount > 0 ? empSnap.ProtectedCount : empSnap.WorkerCount;
 
                     if (sb.Length > 1) sb.Append(',');

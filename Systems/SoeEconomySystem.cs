@@ -66,8 +66,7 @@ namespace StateOwnedEnterprise.Systems
                 ? em.GetComponentData<SoeCityPolicies>(city)
                 : SoeCityPolicies.CreateDefault();
 
-            bool hasEconParams = m_EconomyParamQuery.CalculateEntityCount() > 0;
-            EconomyParameterData econParams = hasEconParams ? m_EconomyParamQuery.GetSingleton<EconomyParameterData>() : default;
+            bool hasEconParams = m_EconomyParamQuery.TryGetSingleton<EconomyParameterData>(out EconomyParameterData econParams);
 
             int targetWagePct = Mod.Settings != null ? Mod.Settings.DefaultWageMultiplierPercent : 100;
             int targetWageRaw = targetWagePct * 100;
@@ -80,7 +79,9 @@ namespace StateOwnedEnterprise.Systems
                 for (int i = 0; i < buildings.Length; i++)
                 {
                     Entity building = buildings[i];
-                    if (!em.Exists(building) || em.HasComponent<Deleted>(building)) continue;
+                    if (!em.Exists(building) || em.HasComponent<Deleted>(building)
+                        || em.HasComponent<Destroyed>(building) || em.HasComponent<Game.Tools.Temp>(building))
+                        continue;
                     if (!em.HasComponent<Building>(building)) continue;
 
                     SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
@@ -237,7 +238,10 @@ namespace StateOwnedEnterprise.Systems
                 if (household == Entity.Null || !em.Exists(household) || em.HasComponent<Deleted>(household)) continue;
                 if (!em.HasBuffer<Resources>(household)) continue;
 
-                int vanillaWage = econParams.GetWage(employees[i].m_Level);
+                int jobLevel = employees[i].m_Level;
+                if (jobLevel > 4) jobLevel = 4;
+                int vanillaWage = econParams.GetWage(jobLevel);
+                if (vanillaWage < 0) vanillaWage = 0;
                 long topUp = CompanyCashMath.ComputeWageTopUp(vanillaWage, minWage);
                 if (topUp <= 0L) continue;
 

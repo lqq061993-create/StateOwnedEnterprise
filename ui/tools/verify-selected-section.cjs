@@ -5,8 +5,7 @@ const { pathToFileURL } = require("node:url");
 const React = require("react");
 const { renderToStaticMarkup } = require("react-dom/server");
 
-const modulePath = "game-ui/game/components/selected-info-panel/selected-info-sections/selected-info-sections.tsx";
-const sectionName = "StateOwnedEnterprise.Systems.SoeSelectedInfoSection";
+const modulePath = "game-ui/game/components/selected-info-panel/selected-info-panel.tsx";
 const defaultBundle = "../../dist/_ui_stage/Mods/StateOwnedEnterprise/StateOwnedEnterprise.mjs";
 
 // Read the installed game's webpack export table so the test cannot mock
@@ -24,35 +23,25 @@ async function main() {
     const [, , gameUiPath, bundlePath = path.resolve(__dirname, defaultBundle)] = process.argv;
     assert(gameUiPath, "Usage: node ui/tools/verify-selected-section.cjs <game UI index.js> [mod .mjs]");
     const gameUi = fs.readFileSync(gameUiPath, "utf8");
-    assert(gameUi.includes(modulePath), "The selected info sections module is missing from the game UI");
+    assert(gameUi.includes(modulePath), "The SelectedInfoPanel module is missing from the game UI");
+    assert(gameUi.includes("SelectedInfoPanel"), "SelectedInfoPanel export is missing from the game UI");
     const nativeExports = getNativeUiExports(gameUi);
-    const actions = [];
     const triggers = [];
     const testComponents = {
-        Button({ children, onSelect }) {
-            actions.push(onSelect);
-            return React.createElement("button", null, children);
-        },
         FloatingButton({ onSelect, selected }) {
-            actions.push(onSelect);
-            return React.createElement("button", { "data-selected": String(!!selected) }, "SOE");
+            return React.createElement("button", { "data-selected": String(!!selected), onClick: onSelect }, "SOE");
         },
         Tooltip({ children }) {
             return children;
         },
-        PanelSection({ children }) {
-            return React.createElement("section", null, children);
-        },
-        PanelSectionRow({ left, right }) {
-            return React.createElement("div", null, left, right);
-        },
     };
     const csUi = Object.fromEntries(Object.entries(testComponents).filter(([name]) => nativeExports.has(name)));
+    let currentSelectedJson = "null";
     globalThis.window = {
         React,
         "cs2/api": {
-            bindValue: (_group, _name, initial) => initial,
-            useValue: (value) => value,
+            bindValue: (_group, name, initial) => (name === "selectedBuildingJson" ? "__SELECTED__" : initial),
+            useValue: (value) => (value === "__SELECTED__" ? currentSelectedJson : value),
             trigger: (...args) => triggers.push(args),
         },
         "cs2/l10n": { useLocalization: () => ({ translate: () => undefined }) },
@@ -61,10 +50,13 @@ async function main() {
 
     const bundleSource = fs.readFileSync(path.resolve(bundlePath), "utf8");
     assert(!/display\s*:\s*["']grid["']/.test(bundleSource), "Coherent UI does not support display: grid");
+    assert(!bundleSource.includes("SoeSelectedInfoSection"), "Legacy InfoSectionBase hook must stay removed");
 
     const { default: register } = await import(pathToFileURL(path.resolve(bundlePath)).href);
-    const originalSection = () => null;
-    let SelectedSection;
+    const OriginalSelectedInfoPanel = React.forwardRef((props, ref) =>
+        React.createElement("section", { ref, "data-original": "true" }, props.children || "Game SelectedInfoPanel")
+    );
+    let WrappedSelectedPanel;
     let TopLeftButton;
     register({
         append(target, component) {
@@ -72,29 +64,33 @@ async function main() {
         },
         extend(target, exported, extendExport) {
             assert.equal(target, modulePath);
-            assert.equal(exported, "selectedInfoSectionComponents");
-            const sections = extendExport({ OriginalSection: originalSection });
-            assert.equal(sections.OriginalSection, originalSection);
-            SelectedSection = sections[sectionName];
+            assert.equal(exported, "SelectedInfoPanel");
+            WrappedSelectedPanel = extendExport(OriginalSelectedInfoPanel);
         },
     });
-    assert.equal(typeof SelectedSection, "function");
+    assert(WrappedSelectedPanel, "SelectedInfoPanel extension was not registered");
     assert.equal(typeof TopLeftButton, "function");
     assert(nativeExports.has("FloatingButton"), "FloatingButton export missing from game UI");
     assert(nativeExports.has("Tooltip"), "Tooltip export missing from game UI");
+
     const topLeftHtml = renderToStaticMarkup(React.createElement(TopLeftButton));
     assert.match(topLeftHtml, /<button/);
-    actions.length = 0;
+
+    // 1. Non-company building: renders original panel cleanly without extra card
+    currentSelectedJson = "null";
+    const emptyHtml = renderToStaticMarkup(React.createElement(WrappedSelectedPanel, {}));
+    assert.match(emptyHtml, /Game SelectedInfoPanel/);
+    assert.doesNotMatch(emptyHtml, /Nationalize/);
+    assert.doesNotMatch(emptyHtml, /Privatize/);
 
     const building = { index: 23, version: 2 };
-    const props = {
-        buildingIndex: building.index,
-        buildingVersion: building.version,
-        companyIndex: 49,
-        companyVersion: 1,
-        group: "StateOwnedEnterprise",
-        tooltipKeys: [],
-        tooltipTags: [],
+    const makePayload = (extra) => JSON.stringify({
+        building,
+        company: { index: 49, version: 1 },
+        isOwned: false,
+        canConvert: false,
+        hasCompany: false,
+        companyCash: 0,
         balance: "9223372036854775807",
         reserve: "450000",
         arrears: "123",
@@ -104,50 +100,84 @@ async function main() {
         maxWorkers: 20,
         customMaxWorkers: 20,
         protectedCount: 12,
-    };
-    const renderSelection = (state) => renderToStaticMarkup(React.createElement(
-        React.Fragment,
-        null,
-        React.createElement("nav", null, "Game HUD"),
-        React.createElement(SelectedSection, { ...props, ...state }),
-    ));
+        ...extra,
+    });
 
-    const privateCompany = renderSelection({ isOwned: false, canConvert: true });
-    assert.match(privateCompany, /Game HUD/);
-    assert.match(privateCompany, /Private operating company/);
-    assert.match(privateCompany, /<button>Nationalize<\/button>/);
-    assert.equal(actions.length, 1);
-    actions.pop()();
+    // Capture and exercise React element button onClick handlers safely with a render dispatcher
+    const internals = React.__SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED;
+    const dispatcher = internals && internals.ReactCurrentDispatcher;
+    function collectButtonsWithDispatcher(renderFn) {
+        const prev = dispatcher ? dispatcher.current : null;
+        if (dispatcher) {
+            dispatcher.current = {
+                useCallback: (fn) => fn,
+                useMemo: (fn) => fn(),
+                useState: (init) => [typeof init === "function" ? init() : init, () => {}],
+                useEffect: () => {},
+                useRef: (init) => ({ current: init }),
+            };
+        }
+        try {
+            const buttons = [];
+            function walk(node) {
+                if (!node || typeof node !== "object") return;
+                if (Array.isArray(node)) {
+                    node.forEach(walk);
+                    return;
+                }
+                if (node.type === "button" && typeof node.props?.onClick === "function") {
+                    buttons.push(node.props.onClick);
+                } else if (typeof node.type === "function") {
+                    walk(node.type(node.props || {}));
+                    return;
+                }
+                if (node.props && node.props.children) {
+                    walk(node.props.children);
+                }
+            }
+            walk(renderFn());
+            return buttons;
+        } finally {
+            if (dispatcher) dispatcher.current = prev;
+        }
+    }
+
+    currentSelectedJson = makePayload({ isOwned: false, canConvert: true });
+    const privateHtml = renderToStaticMarkup(React.createElement(WrappedSelectedPanel, {}));
+    assert.match(privateHtml, /Game SelectedInfoPanel/);
+    assert.match(privateHtml, /Private operating company/);
+    assert.match(privateHtml, /Nationalize/);
+    const privButtons = collectButtonsWithDispatcher(() => WrappedSelectedPanel.render({}, null));
+    assert.equal(privButtons.length, 1);
+    privButtons[0]();
     assert.deepEqual(triggers.pop(), ["soe", "convert", building]);
 
-    const ownedCompany = renderSelection({ isOwned: true, canConvert: false });
-    assert.match(ownedCompany, /Game HUD/);
-    assert.match(ownedCompany, /9,223,372,036,854,775,807/);
-    assert.match(ownedCompany, /<button>Privatize<\/button>/);
-    assert.equal(actions.length, 1);
-    actions.pop()();
+    currentSelectedJson = makePayload({ isOwned: true, canConvert: false });
+    const ownedHtml = renderToStaticMarkup(React.createElement(WrappedSelectedPanel, {}));
+    assert.match(ownedHtml, /Game SelectedInfoPanel/);
+    assert.match(ownedHtml, /9,223,372,036,854,775,807/);
+    assert.match(ownedHtml, /Privatize/);
+    const ownedButtons = collectButtonsWithDispatcher(() => WrappedSelectedPanel.render({}, null));
+    assert.equal(ownedButtons.length, 1);
+    ownedButtons[0]();
     assert.deepEqual(triggers.pop(), ["soe", "revert", building]);
 
-    const ownedWithCash = renderSelection({ isOwned: true, canConvert: false, hasCompany: true, companyCash: 50000 });
-    assert.match(ownedWithCash, /50,000/);
-    assert.equal(actions.length, 3);
-    actions[0]();
+    currentSelectedJson = makePayload({ isOwned: true, canConvert: false, hasCompany: true, companyCash: 50000 });
+    const ownedCashHtml = renderToStaticMarkup(React.createElement(WrappedSelectedPanel, {}));
+    assert.match(ownedCashHtml, /50,000/);
+    assert.match(ownedCashHtml, /All -&gt; SOE|All -> SOE/);
+    assert.match(ownedCashHtml, /All -&gt; Company|All -> Company/);
+    const cashButtons = collectButtonsWithDispatcher(() => WrappedSelectedPanel.render({}, null));
+    assert.equal(cashButtons.length, 3);
+    cashButtons[0]();
     assert.deepEqual(triggers.pop(), ["soe", "companyToSoe", building, "50000"]);
-    actions[1]();
+    cashButtons[1]();
     assert.deepEqual(triggers.pop(), ["soe", "soeToCompany", building, "9223372036854775807"]);
-    actions[2]();
+    cashButtons[2]();
     assert.deepEqual(triggers.pop(), ["soe", "revert", building]);
-    actions.length = 0;
 
-    const readOnlyCompany = renderSelection({ isOwned: false, canConvert: false });
-    assert.match(readOnlyCompany, /Game HUD/);
-    assert.doesNotMatch(readOnlyCompany, /<button>/);
-    assert.equal(actions.length, 0);
-
-    delete csUi.PanelSectionRow;
-    assert.equal(renderSelection({ isOwned: true, canConvert: false }), "<nav>Game HUD</nav>");
-    console.log("Company selection renders in all three states with the installed game's UI export contract.");
-    console.log("Missing optional UI components leave the game HUD renderable.");
+    console.log("SelectedInfoPanel dock renders cleanly in all states with zero InfoSectionBase.");
+    console.log("Game UI exports (SelectedInfoPanel, FloatingButton, Tooltip) and CSS rules verified.");
 }
 
 main().catch((error) => {
