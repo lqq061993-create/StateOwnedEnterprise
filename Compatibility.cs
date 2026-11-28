@@ -52,8 +52,10 @@ namespace StateOwnedEnterprise
                     && TypeExists(game, "Game.Prefabs.CompanyObject")
                     && TypeExists(game, "Game.Economy.Resources")
                     && TypeExists(game, "Game.Economy.Resource")
-                    && HasMember(game, "Game.Economy.EconomyUtils", "GetResources", BindingFlags.Public | BindingFlags.Static)
-                    && HasMember(game, "Game.Economy.EconomyUtils", "AddResources", BindingFlags.Public | BindingFlags.Static);
+                    && HasMethod(game, "Game.Economy.EconomyUtils", "GetResources", BindingFlags.Public | BindingFlags.Static,
+                        typeof(Game.Economy.Resource), typeof(Unity.Entities.DynamicBuffer<Game.Economy.Resources>))
+                    && HasMethod(game, "Game.Economy.EconomyUtils", "AddResources", BindingFlags.Public | BindingFlags.Static,
+                        typeof(Game.Economy.Resource), typeof(int), typeof(Unity.Entities.DynamicBuffer<Game.Economy.Resources>));
 
                 HasLedgerApi = true;
             }
@@ -90,7 +92,19 @@ namespace StateOwnedEnterprise
         {
             Type t = asm.GetType(typeName, false);
             if (t == null) return false;
-            return t.GetMethod(member, flags) != null;
+            MethodInfo[] methods = t.GetMethods(flags);
+            for (int i = 0; i < methods.Length; i++)
+            {
+                if (methods[i].Name == member) return true;
+            }
+            return false;
+        }
+
+        private static bool HasMethod(Assembly asm, string typeName, string member, BindingFlags flags, params Type[] parameterTypes)
+        {
+            Type t = asm.GetType(typeName, false);
+            if (t == null) return false;
+            return t.GetMethod(member, flags, null, parameterTypes, null) != null;
         }
 
         private static bool HasField(Assembly asm, string typeName, string field, BindingFlags flags)
