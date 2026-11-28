@@ -172,14 +172,16 @@ namespace StateOwnedEnterprise.Systems
                     SoeEnterpriseEmployment cfg = em.GetComponentData<SoeEnterpriseEmployment>(building);
                     WorkProvider wp = em.GetComponentData<WorkProvider>(company);
                     int floorCount = ironRiceBowl ? roster.Length : 0;
-                    int effectiveMax = CompanyCashMath.ComputeEffectiveMaxWorkers(cfg.m_CustomMaxWorkers, wp.m_MaxWorkers, floorCount);
-                    if (cfg.m_CustomMaxWorkers > 0 || wp.m_MaxWorkers < effectiveMax)
+
+                    // 「跟随原版」必须回到接管前的上限：用 m_VanillaMaxWorkers 快照作为基准，
+                    // 而不是当前（可能已被本模组改写的）wp.m_MaxWorkers，否则只能升不能降。
+                    // 快照为 0 表示 v0.2.1 旧存档或状态未知：此时以现值为基准，只升不降，避免误裁员工。
+                    int baseMax = cfg.m_VanillaMaxWorkers > 0 ? cfg.m_VanillaMaxWorkers : wp.m_MaxWorkers;
+                    int effectiveMax = CompanyCashMath.ComputeEffectiveMaxWorkers(cfg.m_CustomMaxWorkers, baseMax, floorCount);
+                    if (wp.m_MaxWorkers != effectiveMax)
                     {
-                        if (wp.m_MaxWorkers != effectiveMax)
-                        {
-                            wp.m_MaxWorkers = effectiveMax;
-                            em.SetComponentData(company, wp);
-                        }
+                        wp.m_MaxWorkers = effectiveMax;
+                        em.SetComponentData(company, wp);
                     }
 
                     // 5. 铁饭碗恢复：存活但被原版误裁员的员工立刻复岗（匹配有效学历槽位，避免与 WorkProviderSystem 反复裁招震荡）
@@ -501,36 +503,8 @@ namespace StateOwnedEnterprise.Systems
 
         private static void ApplyEfficiencyPolicy(EntityManager em, Entity building, bool enabled)
         {
-            if (!em.HasBuffer<Efficiency>(building)) return;
-            DynamicBuffer<Efficiency> buf = em.GetBuffer<Efficiency>(building);
-            int idx = -1;
-            for (int i = 0; i < buf.Length; i++)
-            {
-                if (buf[i].m_Factor == EfficiencyFactor.GateBypass)
-                {
-                    idx = i;
-                    break;
-                }
-            }
-
-            if (enabled)
-            {
-                if (idx >= 0)
-                {
-                    if (Math.Abs(buf[idx].m_Efficiency - 1.15f) > 0.001f)
-                    {
-                        buf[idx] = new Efficiency(EfficiencyFactor.GateBypass, 1.15f);
-                    }
-                }
-                else
-                {
-                    buf.Add(new Efficiency(EfficiencyFactor.GateBypass, 1.15f));
-                }
-            }
-            else if (idx >= 0)
-            {
-                buf.RemoveAtSwapBack(idx);
-            }
+            if (enabled) SoeEfficiency.Apply(em, building);
+            else SoeEfficiency.Remove(em, building);
         }
 
         private static bool ContainsWorker(DynamicBuffer<SoeProtectedEmployee> roster, Entity worker)

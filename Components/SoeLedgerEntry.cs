@@ -36,6 +36,7 @@ namespace StateOwnedEnterprise
         public const byte KindSoeToCompany = 12; // 国企账户 → 公司资金
         public const byte KindTreasuryToSoe = 13; // 国库注资 → 国企账户
         public const byte KindSoeToTreasury = 14; // 国企账户 → 国库提取
+        public const byte KindTransferCancelled = 15; // 转账未生效/被拒绝
 
         // 作用域
         public const byte ScopeTreasury = 0;

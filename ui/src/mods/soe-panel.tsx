@@ -29,12 +29,14 @@ import {
     POLICY_IRON_RICE_BOWL,
     POLICY_MIN_WAGE,
     POLICY_PRICE_CONCESSION,
+    modVersion$,
     policyFlags$,
     selectedBuildingJson$,
     subtractNonNegativeDecimal,
     totalCompanyAssets$,
     totalProtectedWorkers$,
     transferPending$,
+    transferNotice$,
     transferRemaining$,
     treasuryBalance$,
     unemployedCount$,
@@ -130,6 +132,7 @@ export const SoePanel: React.FC = () => {
     const autoRemit = useValue(autoRemit$);
     const autoSubsidy = useValue(autoSubsidy$);
     const transferPending = useValue(transferPending$);
+    const transferNotice = useValue(transferNotice$);
     const transferRemaining = useValue(transferRemaining$);
     const unlimited = useValue(unlimitedMoney$);
     const companyCount = useValue(companyCount$);
@@ -142,6 +145,7 @@ export const SoePanel: React.FC = () => {
     const ledgerJson = useValue(ledgerJson$);
     const selectedBuildingJson = useValue(selectedBuildingJson$);
     const enableHotkey = useValue(enablePanelHotkey$);
+    const modVersion = useValue(modVersion$);
 
     useEffect(() => {
         setMinWageText(String(minWage));
@@ -219,7 +223,7 @@ export const SoePanel: React.FC = () => {
             <div style={styles.header}>
                 <div style={styles.headerTitleWrap}>
                     <span style={styles.title}>{t("SOE:PANEL_TITLE", "State-Owned Enterprises")}</span>
-                    <span style={styles.versionBadge}>v0.2.1</span>
+                    <span style={styles.versionBadge}>v{modVersion}</span>
                 </div>
                 <button style={styles.close} onClick={() => setOpen(false)}>×</button>
             </div>
@@ -362,6 +366,8 @@ export const SoePanel: React.FC = () => {
                                 </button>
                             </div>
                         )}
+
+                        {transferNotice ? <div style={styles.noticeBox}>{transferNotice}</div> : null}
 
                         <div style={styles.switchRow}>
                             <label style={styles.switchLabel}>
@@ -757,6 +763,9 @@ export const SoePanel: React.FC = () => {
                         <div style={styles.note}>
                             {t("SOE:REPORT_NOTE", "Note: Reports track cumulative totals from v0.1.")}
                         </div>
+                        <div style={styles.note}>
+                            {t("SOE:ACCOUNTING_NOTE", "Ledger figures (not cash in game)")}
+                        </div>
                     </div>
                 )}
             </div>
@@ -1043,6 +1052,14 @@ const styles: Record<string, React.CSSProperties> = {
         border: "1px solid rgba(245, 158, 11, 0.45)",
         borderRadius: 8,
         color: "#fde68a",
+    },
+    noticeBox: {
+        padding: "8px 12px",
+        background: "rgba(148, 163, 184, 0.16)",
+        border: "1px solid rgba(148, 163, 184, 0.45)",
+        borderRadius: 8,
+        color: "#e2e8f0",
+        fontSize: 12,
     },
     warn: {
         padding: "8px 12px",

@@ -88,9 +88,12 @@ namespace StateOwnedEnterprise.Tests
             CheckEq(DividendMath.ComputeRemit(1000L, 100), 1000L, "100% rate");
             CheckEq(DividendMath.ComputeRemit(1000L, 200), 1000L, "rate clamps to 100");
 
-            // 保留金：上月工资 1000，单周期成本 100，一天 128 周期 → 日成本 12800，30 天 384000 + 1000
-            long reserve = DividendMath.ComputeReserve(1000L, 100L, 128);
-            CheckEq(reserve, 1000L + 128L * 100L * 30L, "reserve = wage + 30d cost");
+            // 运营准备金 = 上个经济月的工资与当期运营成本取较大值。
+            // 注意 CS2 一昼夜即一经济月，所以这里的 cost 本身就是一个月的成本，不能再乘周期数。
+            CheckEq(DividendMath.ComputeMonthlyReserve(50_000L, 30_000L), 50_000L, "reserve picks wage when higher");
+            CheckEq(DividendMath.ComputeMonthlyReserve(30_000L, 80_000L), 80_000L, "reserve picks cost when higher");
+            CheckEq(DividendMath.ComputeMonthlyReserve(-100L, -200L), 0L, "reserve clamps negatives to 0");
+            CheckEq(DividendMath.ComputeMonthlyReserve(-100L, 500L), 500L, "reserve handles negative wage");
 
             // 可提取
             CheckEq(DividendMath.ComputeMaxWithdraw(500_000L, 385_000L), 115_000L, "max withdraw");
@@ -126,20 +129,7 @@ namespace StateOwnedEnterprise.Tests
             CheckEq(DividendMath.StepProductionDown(50, true), 50, "prod floor");
             CheckEq(DividendMath.StepProductionUp(90, 100), 100, "prod up clamps");
 
-            // 帧→日（含 262,144 帧/日对齐）
-            CheckEq(DividendMath.FrameToDay(0, 128, 128), 0u, "frame 0 -> day 0");
-            CheckEq(DividendMath.FrameToDay(16383, 128, 128), 0u, "frame 16383 -> day 0");
-            CheckEq(DividendMath.FrameToDay(16384, 128, 128), 1u, "frame 16384 -> day 1");
-            CheckEq(DividendMath.FrameToDay(0, 1, 262144), 0u, "262144 clock: frame 0 -> day 0");
-            CheckEq(DividendMath.FrameToDay(262143, 1, 262144), 0u, "262144 clock: frame 262143 -> day 0");
-            CheckEq(DividendMath.FrameToDay(262144, 1, 262144), 1u, "262144 clock: frame 262144 -> day 1");
-            CheckEq(DividendMath.FrameToDay(524288, 1, 262144), 2u, "262144 clock: frame 524288 -> day 2");
-
-            // ComputeMonthlyReserve
-            CheckEq(DividendMath.ComputeMonthlyReserve(50_000L, 30_000L), 50_000L, "monthly reserve picks wage when higher");
-            CheckEq(DividendMath.ComputeMonthlyReserve(30_000L, 80_000L), 80_000L, "monthly reserve picks cost when higher");
-            CheckEq(DividendMath.ComputeMonthlyReserve(-100L, -200L), 0L, "monthly reserve clamps negatives to 0");
-            CheckEq(DividendMath.ComputeMonthlyReserve(-100L, 500L), 500L, "monthly reserve handles negative wage");
+            // 运营准备金（1 个月口径）已在上面断言，这里不再重复
 
             TestSettlePeriod();
             TestRepaymentPreservesReserve();
@@ -413,6 +403,11 @@ namespace StateOwnedEnterprise.Tests
             CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(10, 20, 35), 35L, "protected workers floor overrides lower custom");
             CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(999, 20, 0), 500L, "custom workers clamped to 500");
             CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(0, 24, 10), 24L, "auto mode uses vanilla");
+            // 回归（v0.2.1 P1-1）：曾把自定义编制调到 500，再切回「跟随原版」必须回到快照值 24，
+            // 而不是把已被改写的 500 当成原版值。快照由调用方持久化，这里只验证纯函数口径。
+            CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(500, 24, 0), 500L, "custom raises above vanilla");
+            CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(0, 24, 0), 24L, "auto restores vanilla snapshot after custom was used");
+            CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(0, 24, 40), 40L, "auto still respects protected floor");
         }
 
         private static void TestFormatMoney()

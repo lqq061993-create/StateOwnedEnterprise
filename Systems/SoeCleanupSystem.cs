@@ -140,8 +140,8 @@ namespace StateOwnedEnterprise.Systems
             if (!TransferMath.TryAdd(treasury.m_Balance, amount, out long balance)) return false;
 
             treasury.m_Balance = balance;
-            treasury.m_LifetimeRemitted = TransferMath.TryAdd(treasury.m_LifetimeRemitted, amount, out long remitted)
-                ? remitted : long.MaxValue;
+            // 拆除回收是「资金回流」，不是「利润上缴」：不能计入 m_LifetimeRemitted，
+            // 否则报表里的累计上缴额会虚高。流水用独立的 KindCleanup 区分。
             em.SetComponentData(city, treasury);
             SoeLedger.Append(em, city, SoeLedgerEntry.KindCleanup, SoeLedgerEntry.ScopeTreasury, building, amount, balance);
             return true;
