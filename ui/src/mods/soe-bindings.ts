@@ -17,10 +17,29 @@ export const transferRemaining$ = bindValue<string>(GROUP, "transferRemaining", 
 export const unlimitedMoney$ = bindValue<boolean>(GROUP, "unlimitedMoney", false);
 export const companyCount$ = bindValue<number>(GROUP, "companyCount", 0);
 export const totalCompanyAssets$ = bindValue<string>(GROUP, "totalCompanyAssets", "0");
+export const totalProtectedWorkers$ = bindValue<number>(GROUP, "totalProtectedWorkers", 0);
+export const unemployedCount$ = bindValue<number>(GROUP, "unemployedCount", 0);
+export const policyFlags$ = bindValue<number>(GROUP, "policyFlags", 7);
+export const minWage$ = bindValue<number>(GROUP, "minWage", 2500);
 export const companiesJson$ = bindValue<string>(GROUP, "companiesJson", "[]");
 export const ledgerJson$ = bindValue<string>(GROUP, "ledgerJson", "[]");
 export const selectedBuildingJson$ = bindValue<string>(GROUP, "selectedBuildingJson", "null");
 export const enablePanelHotkey$ = bindValue<boolean>(GROUP, "enablePanelHotkey", true);
+
+export const POLICY_IRON_RICE_BOWL = 1 << 0;
+export const POLICY_HIRE_UNEMPLOYED = 1 << 1;
+export const POLICY_MIN_WAGE = 1 << 2;
+export const POLICY_EFFICIENCY_BOOST = 1 << 3;
+export const POLICY_PRICE_CONCESSION = 1 << 4;
+export const POLICY_CASHFLOW_BAILOUT = 1 << 5;
+
+let focusDisabledSymbol: any = undefined;
+export function setFocusDisabled(sym: any): void {
+    focusDisabledSymbol = sym;
+}
+export function getFocusDisabled(): any {
+    return focusDisabledSymbol;
+}
 
 let panelOpenState = false;
 const panelOpenListeners = new Set<(open: boolean) => void>();
@@ -66,6 +85,10 @@ export interface SelectedBuildingInfo {
     arrears: string;
     dividendRate: number;
     daysInLoss: number;
+    workerCount: number;
+    maxWorkers: number;
+    customMaxWorkers: number;
+    protectedCount: number;
 }
 
 export interface SoeCompany {
@@ -86,6 +109,10 @@ export interface SoeCompany {
     remitted: string;
     subsidy: string;
     lossAlert: boolean;
+    workerCount: number;
+    maxWorkers: number;
+    customMaxWorkers: number;
+    protectedCount: number;
     flags: number;
 }
 
@@ -110,6 +137,8 @@ export const LEDGER_KIND_FALLBACK: Record<number, string> = {
     10: "转回私营",
     11: "公司转入国企",
     12: "国企拨付公司",
+    13: "国库注资国企",
+    14: "国企提取入库",
 };
 
 export function parseCompanies(json: string): SoeCompany[] {
@@ -158,6 +187,74 @@ export function parseTransferAmount(input: string): string | null {
     if (!digits || digits.length > MAX_TRANSFER_AMOUNT.length) return null;
     if (digits.length === MAX_TRANSFER_AMOUNT.length && digits > MAX_TRANSFER_AMOUNT) return null;
     return digits;
+}
+
+export function normalizeNonNegativeDecimal(value: string | number): string {
+    const raw = String(value).trim();
+    if (!raw || raw.startsWith("-")) return "0";
+    const digits = raw.replace(/[^\d]/g, "").replace(/^0+/, "");
+    return digits || "0";
+}
+
+/**
+ * 纯十进制字符串乘法再除 1000（零精度丢失，不依赖 BigInt）。
+ */
+export function scaleDecimalByPermille(available: string | number, permille: number): string {
+    const clean = normalizeNonNegativeDecimal(available);
+    if (clean === "0" || permille <= 0) return "0";
+    const p = Math.min(1000, Math.max(0, Math.round(permille)));
+    if (p === 1000) return clean;
+
+    let carry = 0;
+    const out: number[] = [];
+    for (let i = clean.length - 1; i >= 0; i--) {
+        const prod = (clean.charCodeAt(i) - 48) * p + carry;
+        out.push(prod % 10);
+        carry = Math.floor(prod / 10);
+    }
+    while (carry > 0) {
+        out.push(carry % 10);
+        carry = Math.floor(carry / 10);
+    }
+    out.reverse();
+    if (out.length <= 3) return "0";
+    const sliced = out.slice(0, out.length - 3).join("").replace(/^0+/, "");
+    return sliced || "0";
+}
+
+export function computePermille(part: string | number, total: string | number): number {
+    const pNum = Number(normalizeNonNegativeDecimal(part));
+    const tNum = Number(normalizeNonNegativeDecimal(total));
+    if (!Number.isFinite(pNum) || !Number.isFinite(tNum) || tNum <= 0 || pNum <= 0) return 0;
+    return Math.min(1000, Math.max(0, Math.round((pNum / tNum) * 1000)));
+}
+
+/**
+ * 纯十进制字符串差值 max(0, a - b)，用于计算超出 30 天准备金的可提回上限。
+ */
+export function subtractNonNegativeDecimal(aVal: string | number, bVal: string | number): string {
+    const a = normalizeNonNegativeDecimal(aVal);
+    const b = normalizeNonNegativeDecimal(bVal);
+    if (a.length < b.length || (a.length === b.length && a <= b)) return "0";
+
+    let borrow = 0;
+    const out: number[] = [];
+    let i = a.length - 1;
+    let j = b.length - 1;
+    while (i >= 0) {
+        let diff = (a.charCodeAt(i) - 48) - (j >= 0 ? b.charCodeAt(j) - 48 : 0) - borrow;
+        if (diff < 0) {
+            diff += 10;
+            borrow = 1;
+        } else {
+            borrow = 0;
+        }
+        out.push(diff);
+        i--;
+        j--;
+    }
+    out.reverse();
+    return out.join("").replace(/^0+/, "") || "0";
 }
 
 export function formatMoney(amount: string | number): string {

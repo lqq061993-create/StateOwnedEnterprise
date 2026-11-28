@@ -58,6 +58,10 @@ namespace StateOwnedEnterprise.Systems
                             Mod.Log?.Warn($"[SOE] recovery deferred for building {building.Index}: treasury is full");
                         }
                         em.RemoveComponent<SoeBuildingOwned>(building);
+                        if (em.HasComponent<SoeEnterpriseEmployment>(building))
+                            em.RemoveComponent<SoeEnterpriseEmployment>(building);
+                        if (em.HasBuffer<SoeProtectedEmployee>(building))
+                            em.RemoveComponent<SoeProtectedEmployee>(building);
                         SoeCompanyLookup.ClearCompanyTag(em, owned.m_Company, building);
                         continue;
                     }

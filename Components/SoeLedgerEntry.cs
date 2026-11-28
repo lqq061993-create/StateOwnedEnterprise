@@ -34,6 +34,8 @@ namespace StateOwnedEnterprise
         public const byte KindRevert = 10;      // 转回私营
         public const byte KindCompanyToSoe = 11; // 公司资金 → 国企账户
         public const byte KindSoeToCompany = 12; // 国企账户 → 公司资金
+        public const byte KindTreasuryToSoe = 13; // 国库注资 → 国企账户
+        public const byte KindSoeToTreasury = 14; // 国企账户 → 国库提取
 
         // 作用域
         public const byte ScopeTreasury = 0;

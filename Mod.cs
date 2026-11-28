@@ -10,7 +10,7 @@ namespace StateOwnedEnterprise
     public sealed class Mod : IMod
     {
         public const string ModName = "StateOwnedEnterprise";
-        public const string ModVersion = "0.1.3";
+        public const string ModVersion = "0.2.0";
 
         /// <summary>已核对的游戏构建。</summary>
         public const string TargetGameVersion = "1.6.4f1";
@@ -41,6 +41,7 @@ namespace StateOwnedEnterprise
             updateSystem.UpdateAt<SoeTreasuryInitSystem>(SystemUpdatePhase.GameSimulation);
             // Recover deleted buildings after tool changes and before save or entity cleanup.
             updateSystem.UpdateBefore<SoeCleanupSystem, SaveGameSystem>(SystemUpdatePhase.MainLoop);
+            updateSystem.UpdateAt<SoeEmploymentSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<SoeEconomySystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<SoeTransferSystem>(SystemUpdatePhase.GameSimulation);
             updateSystem.UpdateAt<SoeConversionSystem>(SystemUpdatePhase.GameSimulation);

@@ -5,10 +5,13 @@ using Colossal.Serialization.Entities;
 using Colossal.UI.Binding;
 using Game;
 using Game.Buildings;
+using Game.Citizens;
 using Game.City;
 using Game.Common;
+using Game.Companies;
 using Game.SceneFlow;
 using Game.Simulation;
+using Game.Tools;
 using Game.UI;
 using Game.UI.InGame;
 using StateOwnedEnterprise.Logic;
@@ -21,6 +24,8 @@ namespace StateOwnedEnterprise
 {
     /// <summary>
     /// C# ↔ React 的桥。
+    /// 重要稳定性约定：所有 TriggerBinding 回调仅向队列入队，绝不在 Cohtml 原生回调栈内直接做 ECS 结构性修改；
+    /// 统一在 OnUpdate()（UIUpdate 阶段）安全冲刷队列，既杜绝原生崩溃，又保证暂停时操作即时生效。
     /// </summary>
     [Preserve]
     public partial class SoeUISystem : UISystemBase
@@ -34,8 +39,8 @@ namespace StateOwnedEnterprise
         private SoeConversionSystem m_ConversionSystem;
 
         private EntityQuery m_OwnedQuery;
+        private EntityQuery m_UnemployedQuery;
 
-        // 绑定
         private ValueBinding<string> m_TreasuryBalance;
         private ValueBinding<int> m_CityMoney;
         private ValueBinding<string> m_PendingRemit;
@@ -50,12 +55,15 @@ namespace StateOwnedEnterprise
         private ValueBinding<bool> m_UnlimitedMoney;
         private ValueBinding<int> m_CompanyCount;
         private ValueBinding<string> m_TotalCompanyAssets;
+        private ValueBinding<int> m_TotalProtectedWorkers;
+        private ValueBinding<int> m_UnemployedCount;
+        private ValueBinding<int> m_PolicyFlags;
+        private ValueBinding<int> m_MinWage;
         private ValueBinding<string> m_CompaniesJson;
         private ValueBinding<string> m_LedgerJson;
         private ValueBinding<string> m_SelectedBuildingJson;
         private ValueBinding<bool> m_EnablePanelHotkey;
 
-        // 缓存用于刷新判断
         private int m_LastCompanyCount = -1;
         private int m_LastLedgerCount = -1;
         private int m_RefreshCounter;
@@ -69,13 +77,24 @@ namespace StateOwnedEnterprise
             m_SelectedInfoUISystem = World.GetOrCreateSystemManaged<SelectedInfoUISystem>();
             m_TransferSystem = World.GetOrCreateSystemManaged<SoeTransferSystem>();
             m_ConversionSystem = World.GetOrCreateSystemManaged<SoeConversionSystem>();
+
             m_OwnedQuery = GetEntityQuery(new EntityQueryDesc
             {
                 All = new[] { ComponentType.ReadOnly<SoeBuildingOwned>(), ComponentType.ReadOnly<Building>() },
-                None = new[] { ComponentType.ReadOnly<Deleted>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Temp>() },
+            });
+            m_UnemployedQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadOnly<Citizen>(), ComponentType.ReadOnly<HouseholdMember>() },
+                None = new[]
+                {
+                    ComponentType.ReadOnly<Worker>(),
+                    ComponentType.ReadOnly<Game.Citizens.Student>(),
+                    ComponentType.ReadOnly<Deleted>(),
+                    ComponentType.ReadOnly<Temp>(),
+                },
             });
 
-            // The bridge has no default Int64 writer, and JS numbers round large values.
             AddBinding(m_TreasuryBalance = new ValueBinding<string>(Group, "treasuryBalance", "0"));
             AddBinding(m_CityMoney = new ValueBinding<int>(Group, "cityMoney", 0));
             AddBinding(m_PendingRemit = new ValueBinding<string>(Group, "pendingRemit", "0"));
@@ -90,25 +109,34 @@ namespace StateOwnedEnterprise
             AddBinding(m_UnlimitedMoney = new ValueBinding<bool>(Group, "unlimitedMoney", false));
             AddBinding(m_CompanyCount = new ValueBinding<int>(Group, "companyCount", 0));
             AddBinding(m_TotalCompanyAssets = new ValueBinding<string>(Group, "totalCompanyAssets", "0"));
+            AddBinding(m_TotalProtectedWorkers = new ValueBinding<int>(Group, "totalProtectedWorkers", 0));
+            AddBinding(m_UnemployedCount = new ValueBinding<int>(Group, "unemployedCount", 0));
+            AddBinding(m_PolicyFlags = new ValueBinding<int>(Group, "policyFlags", SoeCityPolicies.CreateDefault().m_PolicyFlags));
+            AddBinding(m_MinWage = new ValueBinding<int>(Group, "minWage", SoeCityPolicies.DefaultMinWage));
             AddBinding(m_CompaniesJson = new ValueBinding<string>(Group, "companiesJson", "[]"));
             AddBinding(m_LedgerJson = new ValueBinding<string>(Group, "ledgerJson", "[]"));
             AddBinding(m_SelectedBuildingJson = new ValueBinding<string>(Group, "selectedBuildingJson", "null"));
             AddBinding(m_EnablePanelHotkey = new ValueBinding<bool>(Group, "enablePanelHotkey", true));
 
-            // 触发命令
+            // 触发命令（全部纯入队，零同步 ECS 修改）
             AddBinding(new TriggerBinding<string>(Group, "deposit", amount => RequestTransfer(SoeTransferRequest.Dir.Deposit, amount)));
             AddBinding(new TriggerBinding<string>(Group, "withdraw", amount => RequestTransfer(SoeTransferRequest.Dir.Withdraw, amount)));
             AddBinding(new TriggerBinding(Group, "cancelTransfer", OnCancelTransfer));
-            AddBinding(new TriggerBinding<bool>(Group, "setAutoRemit", OnSetAutoRemit));
-            AddBinding(new TriggerBinding<bool>(Group, "setAutoSubsidy", OnSetAutoSubsidy));
+            AddBinding(new TriggerBinding<bool>(Group, "setAutoRemit", v => EnqueueTreasuryFlag(SoeTreasury.FlagAutoRemit, v)));
+            AddBinding(new TriggerBinding<bool>(Group, "setAutoSubsidy", v => EnqueueTreasuryFlag(SoeTreasury.FlagAutoSubsidy, v)));
             AddBinding(new TriggerBinding<Entity>(Group, "convert", OnConvert));
             AddBinding(new TriggerBinding<Entity>(Group, "revert", OnRevert));
-            AddBinding(new TriggerBinding<Entity, string>(Group, "companyToSoe", (entity, amount) => RequestCompanyCashTransfer(entity, true, amount)));
-            AddBinding(new TriggerBinding<Entity, string>(Group, "soeToCompany", (entity, amount) => RequestCompanyCashTransfer(entity, false, amount)));
+            AddBinding(new TriggerBinding<Entity, string>(Group, "companyToSoe", (entity, amount) => EnqueueCompanyCashTransfer(entity, true, amount)));
+            AddBinding(new TriggerBinding<Entity, string>(Group, "soeToCompany", (entity, amount) => EnqueueCompanyCashTransfer(entity, false, amount)));
+            AddBinding(new TriggerBinding<Entity, string>(Group, "treasuryToSoe", (entity, amount) => EnqueueTreasurySoeTransfer(entity, true, amount)));
+            AddBinding(new TriggerBinding<Entity, string>(Group, "soeToTreasury", (entity, amount) => EnqueueTreasurySoeTransfer(entity, false, amount)));
+            AddBinding(new TriggerBinding<Entity, int>(Group, "setCustomMaxWorkers", OnSetCustomMaxWorkers));
+            AddBinding(new TriggerBinding<int, bool>(Group, "setPolicyFlag", OnSetPolicyFlag));
+            AddBinding(new TriggerBinding<int>(Group, "setMinWage", OnSetMinWage));
             AddBinding(new TriggerBinding(Group, "confirmPendingRemit", OnConfirmPendingRemit));
         }
 
-        protected override void OnGamePreload(Purpose purpose, GameMode mode)
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
             m_LastCompanyCount = -1;
@@ -129,6 +157,10 @@ namespace StateOwnedEnterprise
             m_UnlimitedMoney.Update(false);
             m_CompanyCount.Update(0);
             m_TotalCompanyAssets.Update("0");
+            m_TotalProtectedWorkers.Update(0);
+            m_UnemployedCount.Update(0);
+            m_PolicyFlags.Update(SoeCityPolicies.CreateDefault().m_PolicyFlags);
+            m_MinWage.Update(SoeCityPolicies.DefaultMinWage);
             m_CompaniesJson?.Update("[]");
             m_LedgerJson?.Update("[]");
             m_SelectedBuildingJson?.Update("null");
@@ -138,77 +170,67 @@ namespace StateOwnedEnterprise
         {
             if (TransferMath.TryParseAmount(text, out long amount))
             {
-                m_TransferSystem.RequestTransfer(direction, amount);
+                m_TransferSystem?.RequestTransfer(direction, amount);
             }
         }
 
         private void OnCancelTransfer() => m_TransferSystem?.CancelPending();
+
         private void OnConvert(Entity entity)
         {
-            if (m_ConversionSystem != null)
-            {
-                m_ConversionSystem.RequestConvert(entity);
-                m_ConversionSystem.FlushPending();
-            }
-            m_ForceRefresh = true;
-        }
-        private void OnRevert(Entity entity)
-        {
-            if (m_ConversionSystem != null)
-            {
-                m_ConversionSystem.RequestRevert(entity);
-                m_ConversionSystem.FlushPending();
-            }
+            m_ConversionSystem?.RequestConvert(entity);
             m_ForceRefresh = true;
         }
 
-        private void RequestCompanyCashTransfer(Entity entity, bool toSoe, string text)
+        private void OnRevert(Entity entity)
+        {
+            m_ConversionSystem?.RequestRevert(entity);
+            m_ForceRefresh = true;
+        }
+
+        private void EnqueueCompanyCashTransfer(Entity entity, bool toSoe, string text)
         {
             if (m_ConversionSystem == null || !TransferMath.TryParseAmount(text, out long amount))
                 return;
             m_ConversionSystem.RequestCompanyCashTransfer(entity, toSoe, amount);
-            m_ConversionSystem.FlushPending();
             m_ForceRefresh = true;
         }
 
-        private void OnSetAutoRemit(bool value) => SetTreasuryFlag(SoeTreasury.FlagAutoRemit, value);
-        private void OnSetAutoSubsidy(bool value) => SetTreasuryFlag(SoeTreasury.FlagAutoSubsidy, value);
-
-        private void SetTreasuryFlag(byte flag, bool value)
+        private void EnqueueTreasurySoeTransfer(Entity entity, bool toSoe, string text)
         {
-            Entity city = m_CitySystem.City;
-            if (city == Entity.Null) return;
-            EntityManager em = EntityManager;
-            if (!em.HasComponent<SoeTreasury>(city)) return;
-            SoeTreasury t = em.GetComponentData<SoeTreasury>(city);
-            if (flag == SoeTreasury.FlagAutoRemit) t.AutoRemit = value;
-            else if (flag == SoeTreasury.FlagAutoSubsidy) t.AutoSubsidy = value;
-            em.SetComponentData(city, t);
+            if (m_ConversionSystem == null || !TransferMath.TryParseAmount(text, out long amount))
+                return;
+            m_ConversionSystem.RequestTreasurySoeTransfer(entity, toSoe, amount);
+            m_ForceRefresh = true;
+        }
+
+        private void OnSetCustomMaxWorkers(Entity entity, int maxWorkers)
+        {
+            m_ConversionSystem?.RequestSetCustomMaxWorkers(entity, maxWorkers);
+            m_ForceRefresh = true;
+        }
+
+        private void EnqueueTreasuryFlag(byte flag, bool value)
+        {
+            m_ConversionSystem?.RequestSetTreasuryFlag(flag, value);
+            m_ForceRefresh = true;
         }
 
         private void OnConfirmPendingRemit()
         {
-            Entity city = m_CitySystem.City;
-            if (city == Entity.Null) return;
-            EntityManager em = EntityManager;
-            if (!em.HasComponent<SoeTreasury>(city)) return;
+            m_ConversionSystem?.RequestConfirmPendingRemit();
+            m_ForceRefresh = true;
+        }
 
-            SoeTreasury t = em.GetComponentData<SoeTreasury>(city);
-            if (t.m_PendingRemit <= 0L) return;
+        private void OnSetPolicyFlag(int flag, bool enabled)
+        {
+            m_ConversionSystem?.RequestSetPolicyFlag(flag, enabled);
+            m_ForceRefresh = true;
+        }
 
-            long amount = t.m_PendingRemit;
-            if (!TransferMath.TryAdd(t.m_Balance, amount, out long nb))
-            {
-                Mod.Log?.Warn($"[SOE] confirmPendingRemit skipped: treasury overflow (pending={amount}, balance={t.m_Balance})");
-                return;
-            }
-
-            t.m_PendingRemit = 0L;
-            t.m_Balance = nb;
-            t.m_LifetimeRemitted = TransferMath.TryAdd(t.m_LifetimeRemitted, amount, out long lr) ? lr : long.MaxValue;
-            em.SetComponentData(city, t);
-            SoeLedger.Append(em, city, SoeLedgerEntry.KindRemit,
-                SoeLedgerEntry.ScopeTreasury, Entity.Null, amount, t.m_Balance);
+        private void OnSetMinWage(int minWage)
+        {
+            m_ConversionSystem?.RequestSetMinWage(minWage);
             m_ForceRefresh = true;
         }
 
@@ -221,7 +243,7 @@ namespace StateOwnedEnterprise
             if (city == Entity.Null) return;
 
             EntityManager em = EntityManager;
-            if (!em.HasComponent<SoeTreasury>(city))
+            if (!em.HasComponent<SoeTreasury>(city) || !em.HasComponent<SoeCityPolicies>(city))
             {
                 if (GameManager.instance != null && GameManager.instance.gameMode == GameMode.Game)
                 {
@@ -230,7 +252,17 @@ namespace StateOwnedEnterprise
                 if (!em.HasComponent<SoeTreasury>(city)) return;
             }
 
+            // 在 Unity UIUpdate 阶段（非 Cohtml 原生回调内）安全冲刷全部入队操作，暂停时同样立即生效
+            if (m_ConversionSystem != null && m_ConversionSystem.FlushPending())
+            {
+                m_ForceRefresh = true;
+                m_SelectedInfoUISystem?.SetDirty();
+            }
+
             SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
+            SoeCityPolicies policies = em.HasComponent<SoeCityPolicies>(city)
+                ? em.GetComponentData<SoeCityPolicies>(city)
+                : SoeCityPolicies.CreateDefault();
 
             m_TreasuryBalance.Update(AmountText(treasury.m_Balance));
             m_CityMoney.Update(em.HasComponent<PlayerMoney>(city) ? em.GetComponentData<PlayerMoney>(city).money : 0);
@@ -241,6 +273,8 @@ namespace StateOwnedEnterprise
             m_LifetimeOut.Update(AmountText(treasury.m_LifetimeExchangeOut));
             m_AutoRemit.Update(treasury.AutoRemit);
             m_AutoSubsidy.Update(treasury.AutoSubsidy);
+            m_PolicyFlags.Update(policies.m_PolicyFlags);
+            m_MinWage.Update(policies.m_MinWage);
 
             m_UnlimitedMoney.Update(em.HasComponent<PlayerMoney>(city)
                                     && em.GetComponentData<PlayerMoney>(city).m_Unlimited);
@@ -266,8 +300,10 @@ namespace StateOwnedEnterprise
             if (force || periodicRefresh || count != m_LastCompanyCount)
             {
                 m_LastCompanyCount = count;
-                m_CompaniesJson.Update(BuildCompaniesJson(em, out decimal totalAssets));
+                m_CompaniesJson.Update(BuildCompaniesJson(em, out decimal totalAssets, out int totalProtected));
                 m_TotalCompanyAssets.Update(totalAssets.ToString(CultureInfo.InvariantCulture));
+                m_TotalProtectedWorkers.Update(totalProtected);
+                m_UnemployedCount.Update(CountWorkableUnemployed(em));
             }
 
             if (em.HasBuffer<SoeLedgerEntry>(city))
@@ -286,6 +322,22 @@ namespace StateOwnedEnterprise
             }
         }
 
+        private int CountWorkableUnemployed(EntityManager em)
+        {
+            int raw = m_UnemployedQuery.CalculateEntityCount();
+            if (raw <= 0) return 0;
+            // 避免大城市每 15 帧扫几十万市民：上限采样或小城精确统计
+            if (raw > 4096) return raw;
+            int eligible = 0;
+            using NativeArray<Entity> arr = m_UnemployedQuery.ToEntityArray(Allocator.Temp);
+            for (int i = 0; i < arr.Length; i++)
+            {
+                if (SoeEmploymentSystem.IsEligibleUnemployed(em, arr[i], out _))
+                    eligible++;
+            }
+            return eligible;
+        }
+
         private string BuildSelectedBuildingJson(EntityManager em)
         {
             Entity selected = m_SelectedInfoUISystem != null ? m_SelectedInfoUISystem.selectedEntity : Entity.Null;
@@ -294,7 +346,7 @@ namespace StateOwnedEnterprise
                 return "null";
             }
 
-            var sb = new StringBuilder(192);
+            var sb = new StringBuilder(256);
             sb.Append('{');
             sb.Append("\"building\":{\"index\":").Append(snap.Building.Index).Append(",\"version\":").Append(snap.Building.Version).Append("},");
             sb.Append("\"company\":{\"index\":").Append(snap.Company.Index).Append(",\"version\":").Append(snap.Company.Version).Append("},");
@@ -306,14 +358,19 @@ namespace StateOwnedEnterprise
             AppendAmount(sb, "reserve", snap.Reserve).Append(',');
             AppendAmount(sb, "arrears", snap.Arrears).Append(',');
             sb.Append("\"dividendRate\":").Append(snap.DividendRate).Append(',');
-            sb.Append("\"daysInLoss\":").Append(snap.DaysInLoss);
+            sb.Append("\"daysInLoss\":").Append(snap.DaysInLoss).Append(',');
+            sb.Append("\"workerCount\":").Append(snap.WorkerCount).Append(',');
+            sb.Append("\"maxWorkers\":").Append(snap.MaxWorkers).Append(',');
+            sb.Append("\"customMaxWorkers\":").Append(snap.CustomMaxWorkers).Append(',');
+            sb.Append("\"protectedCount\":").Append(snap.ProtectedCount);
             sb.Append('}');
             return sb.ToString();
         }
 
-        private string BuildCompaniesJson(EntityManager em, out decimal totalAssets)
+        private string BuildCompaniesJson(EntityManager em, out decimal totalAssets, out int totalProtected)
         {
             totalAssets = 0m;
+            totalProtected = 0;
             var sb = new StringBuilder(256);
             sb.Append('[');
             using (NativeArray<Entity> list = m_OwnedQuery.ToEntityArray(Allocator.Temp))
@@ -331,6 +388,10 @@ namespace StateOwnedEnterprise
                         company = SoeCompanyLookup.FindCompanyOfBuilding(em, building);
                     }
                     bool hasCompany = SoeCompanyLookup.TryGetCompanyCash(em, company, out int companyCash);
+
+                    SoeSelectedSnapshot empSnap = default;
+                    SoeSelectedInfoSection.FillEmploymentStats(em, building, company, ref empSnap);
+                    totalProtected += empSnap.ProtectedCount > 0 ? empSnap.ProtectedCount : empSnap.WorkerCount;
 
                     if (sb.Length > 1) sb.Append(',');
                     sb.Append('{');
@@ -351,6 +412,10 @@ namespace StateOwnedEnterprise
                     sb.Append("\"lossAlert\":").Append(o.m_DaysInLoss > o.m_LossToleranceDays ? "true" : "false").Append(',');
                     AppendAmount(sb, "remitted", o.m_LifetimeRemitted).Append(',');
                     AppendAmount(sb, "subsidy", o.m_LifetimeSubsidy).Append(',');
+                    sb.Append("\"workerCount\":").Append(empSnap.WorkerCount).Append(',');
+                    sb.Append("\"maxWorkers\":").Append(empSnap.MaxWorkers).Append(',');
+                    sb.Append("\"customMaxWorkers\":").Append(empSnap.CustomMaxWorkers).Append(',');
+                    sb.Append("\"protectedCount\":").Append(empSnap.ProtectedCount).Append(',');
                     sb.Append("\"flags\":").Append(o.m_Flags);
                     sb.Append('}');
                 }
@@ -363,7 +428,7 @@ namespace StateOwnedEnterprise
         {
             var sb = new StringBuilder(256);
             sb.Append('[');
-            int start = buffer.Length > 20 ? buffer.Length - 20 : 0;
+            int start = buffer.Length > 25 ? buffer.Length - 25 : 0;
             bool first = true;
             for (int i = buffer.Length - 1; i >= start; i--)
             {

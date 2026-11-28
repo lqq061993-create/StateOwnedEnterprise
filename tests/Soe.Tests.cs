@@ -386,8 +386,33 @@ namespace StateOwnedEnterprise.Tests
 
             Check(CompanyCashMath.ComputeSoeToCompany(1_000L, 5_000L, int.MaxValue - 250, out int b3), "soe->company clamps to Int32 headroom");
             CheckEq(b3, 250L, "soe->company Int32 headroom");
+            Check(CompanyCashMath.ComputeSoeToCompany(3_000_000_000L, 5_000_000_000L, -1_000_000_000, out int b4), "soe->company negative cash clamps to int.MaxValue without overflow");
+            CheckEq(b4, (long)int.MaxValue, "soe->company negative cash capped at int.MaxValue");
             Check(!CompanyCashMath.ComputeSoeToCompany(1_000L, 5_000L, int.MaxValue, out _), "soe->company full Int32 rejected");
             Check(!CompanyCashMath.ComputeSoeToCompany(1_000L, 0L, 0, out _), "soe->company zero balance rejected");
+
+            // 国库 <-> 国企互转
+            Check(CompanyCashMath.ComputeTreasuryToSoe(50_000L, 120_000L, 10_000L, out long ts1), "treasury->soe ok");
+            CheckEq(ts1, 50_000L, "treasury->soe exact");
+            Check(CompanyCashMath.ComputeTreasuryToSoe(200_000L, 120_000L, 10_000L, out long ts2), "treasury->soe clamps to treasury");
+            CheckEq(ts2, 120_000L, "treasury->soe clamped");
+            Check(CompanyCashMath.ComputeTreasuryToSoe(1_000L, 5_000L, long.MaxValue - 100L, out long ts3), "treasury->soe clamps to Int64 room");
+            CheckEq(ts3, 100L, "treasury->soe Int64 room");
+
+            Check(CompanyCashMath.ComputeSoeToTreasury(50_000L, 120_000L, 80_000L, 10_000L, out long st1), "soe->treasury respects 30d reserve");
+            CheckEq(st1, 40_000L, "soe->treasury capped to above reserve");
+            Check(!CompanyCashMath.ComputeSoeToTreasury(10_000L, 80_000L, 80_000L, 10_000L, out _), "soe->treasury blocked at reserve");
+
+            // 千分比换算 / 最低薪资补差 / 员工编制
+            CheckEq(CompanyCashMath.ComputePercentAmount(100_000L, 250), 25_000L, "25% of 100k");
+            CheckEq(CompanyCashMath.ComputePercentAmount(long.MaxValue, 1000), long.MaxValue, "100% of Int64 max");
+            CheckEq(CompanyCashMath.ComputePercentAmount(100_000L, 0), 0L, "0% -> 0");
+            CheckEq(CompanyCashMath.ComputeWageTopUp(1800, 2500), 700L, "wage top up when below min");
+            CheckEq(CompanyCashMath.ComputeWageTopUp(3000, 2500), 0L, "no top up when above min");
+            CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(50, 20, 12), 50L, "custom max workers applied");
+            CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(10, 20, 35), 35L, "protected workers floor overrides lower custom");
+            CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(999, 20, 0), 500L, "custom workers clamped to 500");
+            CheckEq(CompanyCashMath.ComputeEffectiveMaxWorkers(0, 24, 10), 24L, "auto mode uses vanilla");
         }
 
         private static void TestFormatMoney()

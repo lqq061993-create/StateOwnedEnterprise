@@ -49,6 +49,11 @@ namespace StateOwnedEnterprise.Systems
             {
                 em.AddBuffer<SoeLedgerEntry>(city);
             }
+
+            if (!em.HasComponent<SoeCityPolicies>(city))
+            {
+                em.AddComponentData(city, SoeCityPolicies.CreateDefault());
+            }
         }
     }
 }

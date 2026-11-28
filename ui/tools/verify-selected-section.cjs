@@ -59,6 +59,9 @@ async function main() {
         "cs2/ui": csUi,
     };
 
+    const bundleSource = fs.readFileSync(path.resolve(bundlePath), "utf8");
+    assert(!/display\s*:\s*["']grid["']/.test(bundleSource), "Coherent UI does not support display: grid");
+
     const { default: register } = await import(pathToFileURL(path.resolve(bundlePath)).href);
     const originalSection = () => null;
     let SelectedSection;
@@ -85,8 +88,10 @@ async function main() {
 
     const building = { index: 23, version: 2 };
     const props = {
-        building,
-        company: { index: 49, version: 1 },
+        buildingIndex: building.index,
+        buildingVersion: building.version,
+        companyIndex: 49,
+        companyVersion: 1,
         group: "StateOwnedEnterprise",
         tooltipKeys: [],
         tooltipTags: [],
@@ -95,6 +100,10 @@ async function main() {
         arrears: "123",
         dividendRate: 60,
         daysInLoss: 3,
+        workerCount: 12,
+        maxWorkers: 20,
+        customMaxWorkers: 20,
+        protectedCount: 12,
     };
     const renderSelection = (state) => renderToStaticMarkup(React.createElement(
         React.Fragment,

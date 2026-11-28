@@ -13,67 +13,135 @@ using UnityEngine.Scripting;
 
 namespace StateOwnedEnterprise.Systems
 {
-    internal struct CompanyCashTransferRequest
+    internal enum SoeActionKind : byte
     {
+        Convert = 1,
+        Revert = 2,
+        CompanyToSoe = 3,
+        SoeToCompany = 4,
+        TreasuryToSoe = 5,
+        SoeToTreasury = 6,
+        SetCustomMaxWorkers = 7,
+        SetAutoRemit = 8,
+        SetAutoSubsidy = 9,
+        ConfirmPendingRemit = 10,
+        SetPolicyFlag = 11,
+        SetMinWage = 12,
+    }
+
+    internal struct SoeQueuedAction
+    {
+        public SoeActionKind Kind;
         public Entity Target;
-        public bool ToSoe;
         public long Amount;
+        public int IntArg;
+        public bool BoolArg;
     }
 
     /// <summary>
-    /// 转国企 / 转回私营 / 公司现金与国企账户互转。
-    ///
-    /// 方向（反编译核实）：PropertyRenter 挂在**公司**身上并指向建筑，
-    /// 同时兼容传入公司实体或建筑实体。
+    /// 国企操作统一执行队列（转国企 / 转回私营 / 三方账户互转 / 自定义编制 / 国库与政策开关）。
+    /// 所有来自 Cohtml UI 回调的请求仅入队，在 UIUpdate / GameSimulation 阶段由 FlushPending() 安全冲刷，
+    /// 彻底避免在 Cohtml 原生回调栈内触发 Unity ECS 结构性变更。
     /// </summary>
     [Preserve]
     public partial class SoeConversionSystem : GameSystemBase
     {
         private CitySystem m_CitySystem;
-
-        private NativeQueue<Entity> m_ConvertQueue;
-        private NativeQueue<Entity> m_RevertQueue;
-        private NativeQueue<CompanyCashTransferRequest> m_CashTransferQueue;
+        private NativeQueue<SoeQueuedAction> m_ActionQueue;
 
         [Preserve]
         protected override void OnCreate()
         {
             base.OnCreate();
             m_CitySystem = World.GetOrCreateSystemManaged<CitySystem>();
-            m_ConvertQueue = new NativeQueue<Entity>(Allocator.Persistent);
-            m_RevertQueue = new NativeQueue<Entity>(Allocator.Persistent);
-            m_CashTransferQueue = new NativeQueue<CompanyCashTransferRequest>(Allocator.Persistent);
+            m_ActionQueue = new NativeQueue<SoeQueuedAction>(Allocator.Persistent);
         }
 
         [Preserve]
         protected override void OnDestroy()
         {
-            if (m_ConvertQueue.IsCreated) m_ConvertQueue.Dispose();
-            if (m_RevertQueue.IsCreated) m_RevertQueue.Dispose();
-            if (m_CashTransferQueue.IsCreated) m_CashTransferQueue.Dispose();
+            if (m_ActionQueue.IsCreated) m_ActionQueue.Dispose();
             base.OnDestroy();
         }
 
         protected override void OnGamePreload(Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
-            while (m_ConvertQueue.IsCreated && m_ConvertQueue.Count > 0) m_ConvertQueue.TryDequeue(out _);
-            while (m_RevertQueue.IsCreated && m_RevertQueue.Count > 0) m_RevertQueue.TryDequeue(out _);
-            while (m_CashTransferQueue.IsCreated && m_CashTransferQueue.Count > 0) m_CashTransferQueue.TryDequeue(out _);
+            while (m_ActionQueue.IsCreated && m_ActionQueue.Count > 0) m_ActionQueue.TryDequeue(out _);
         }
 
-        public void RequestConvert(Entity entity) => m_ConvertQueue.Enqueue(entity);
-        public void RequestRevert(Entity entity) => m_RevertQueue.Enqueue(entity);
+        public bool HasPendingActions => m_ActionQueue.IsCreated && m_ActionQueue.Count > 0;
+
+        public void RequestConvert(Entity entity) => Enqueue(new SoeQueuedAction { Kind = SoeActionKind.Convert, Target = entity });
+        public void RequestRevert(Entity entity) => Enqueue(new SoeQueuedAction { Kind = SoeActionKind.Revert, Target = entity });
 
         public void RequestCompanyCashTransfer(Entity target, bool toSoe, long amount)
         {
             if (target == Entity.Null || amount <= 0L) return;
-            m_CashTransferQueue.Enqueue(new CompanyCashTransferRequest
+            Enqueue(new SoeQueuedAction
             {
+                Kind = toSoe ? SoeActionKind.CompanyToSoe : SoeActionKind.SoeToCompany,
                 Target = target,
-                ToSoe = toSoe,
                 Amount = amount,
             });
+        }
+
+        public void RequestTreasurySoeTransfer(Entity target, bool toSoe, long amount)
+        {
+            if (target == Entity.Null || amount <= 0L) return;
+            Enqueue(new SoeQueuedAction
+            {
+                Kind = toSoe ? SoeActionKind.TreasuryToSoe : SoeActionKind.SoeToTreasury,
+                Target = target,
+                Amount = amount,
+            });
+        }
+
+        public void RequestSetCustomMaxWorkers(Entity target, int maxWorkers)
+        {
+            if (target == Entity.Null) return;
+            Enqueue(new SoeQueuedAction
+            {
+                Kind = SoeActionKind.SetCustomMaxWorkers,
+                Target = target,
+                IntArg = maxWorkers,
+            });
+        }
+
+        public void RequestSetTreasuryFlag(byte flag, bool value)
+        {
+            Enqueue(new SoeQueuedAction
+            {
+                Kind = flag == SoeTreasury.FlagAutoRemit ? SoeActionKind.SetAutoRemit : SoeActionKind.SetAutoSubsidy,
+                BoolArg = value,
+            });
+        }
+
+        public void RequestConfirmPendingRemit() => Enqueue(new SoeQueuedAction { Kind = SoeActionKind.ConfirmPendingRemit });
+
+        public void RequestSetPolicyFlag(int flag, bool enabled)
+        {
+            Enqueue(new SoeQueuedAction
+            {
+                Kind = SoeActionKind.SetPolicyFlag,
+                IntArg = flag,
+                BoolArg = enabled,
+            });
+        }
+
+        public void RequestSetMinWage(int minWage)
+        {
+            Enqueue(new SoeQueuedAction
+            {
+                Kind = SoeActionKind.SetMinWage,
+                IntArg = minWage,
+            });
+        }
+
+        private void Enqueue(SoeQueuedAction action)
+        {
+            if (!m_ActionQueue.IsCreated) return;
+            m_ActionQueue.Enqueue(action);
         }
 
         [Preserve]
@@ -82,31 +150,66 @@ namespace StateOwnedEnterprise.Systems
             FlushPending();
         }
 
-        public void FlushPending()
+        public bool FlushPending()
         {
-            Entity city = m_CitySystem.City;
-            if (city == Entity.Null) return;
-            SoeTreasuryInitSystem.EnsureInitialized(EntityManager, city);
-            if (!EntityManager.HasComponent<SoeTreasury>(city)) return;
+            if (!m_ActionQueue.IsCreated || m_ActionQueue.Count == 0) return false;
 
-            while (m_ConvertQueue.IsCreated && m_ConvertQueue.Count > 0)
+            Entity city = m_CitySystem.City;
+            if (city == Entity.Null) return false;
+            SoeTreasuryInitSystem.EnsureInitialized(EntityManager, city);
+            if (!EntityManager.HasComponent<SoeTreasury>(city)) return false;
+
+            bool processed = false;
+            while (m_ActionQueue.Count > 0)
             {
-                if (m_ConvertQueue.TryDequeue(out Entity target)) Convert(target, city);
+                if (!m_ActionQueue.TryDequeue(out SoeQueuedAction action)) break;
+                processed = true;
+                switch (action.Kind)
+                {
+                    case SoeActionKind.Convert:
+                        Convert(action.Target, city);
+                        break;
+                    case SoeActionKind.Revert:
+                        Revert(action.Target, city);
+                        break;
+                    case SoeActionKind.CompanyToSoe:
+                        TransferCompanyCash(action.Target, true, action.Amount, city);
+                        break;
+                    case SoeActionKind.SoeToCompany:
+                        TransferCompanyCash(action.Target, false, action.Amount, city);
+                        break;
+                    case SoeActionKind.TreasuryToSoe:
+                        TransferTreasurySoe(action.Target, true, action.Amount, city);
+                        break;
+                    case SoeActionKind.SoeToTreasury:
+                        TransferTreasurySoe(action.Target, false, action.Amount, city);
+                        break;
+                    case SoeActionKind.SetCustomMaxWorkers:
+                        SetCustomMaxWorkers(action.Target, action.IntArg);
+                        break;
+                    case SoeActionKind.SetAutoRemit:
+                        SetTreasuryFlag(city, SoeTreasury.FlagAutoRemit, action.BoolArg);
+                        break;
+                    case SoeActionKind.SetAutoSubsidy:
+                        SetTreasuryFlag(city, SoeTreasury.FlagAutoSubsidy, action.BoolArg);
+                        break;
+                    case SoeActionKind.ConfirmPendingRemit:
+                        ConfirmPendingRemit(city);
+                        break;
+                    case SoeActionKind.SetPolicyFlag:
+                        SetPolicyFlag(city, action.IntArg, action.BoolArg);
+                        break;
+                    case SoeActionKind.SetMinWage:
+                        SetMinWage(city, action.IntArg);
+                        break;
+                }
             }
-            while (m_CashTransferQueue.IsCreated && m_CashTransferQueue.Count > 0)
-            {
-                if (m_CashTransferQueue.TryDequeue(out CompanyCashTransferRequest req)) TransferCompanyCash(req, city);
-            }
-            while (m_RevertQueue.IsCreated && m_RevertQueue.Count > 0)
-            {
-                if (m_RevertQueue.TryDequeue(out Entity target)) Revert(target, city);
-            }
+            return processed;
         }
 
         private void Convert(Entity entity, Entity city)
         {
             EntityManager em = EntityManager;
-
             if (entity == Entity.Null || !em.Exists(entity) || em.HasComponent<Deleted>(entity)) return;
 
             Entity company = entity;
@@ -118,7 +221,7 @@ namespace StateOwnedEnterprise.Systems
             }
 
             if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity building)) return;
-            if (em.HasComponent<SoeBuildingOwned>(building)) return; // 防重复
+            if (em.HasComponent<SoeBuildingOwned>(building)) return;
 
             SoeBuildingOwned owned = SoeBuildingOwned.CreateDefault(company, SoeClock.GetCurrentDay(World));
             if (Mod.Settings != null)
@@ -139,10 +242,12 @@ namespace StateOwnedEnterprise.Systems
                 owned.m_LossToleranceDays = (byte)tol;
             }
 
-            // 初始化快照，避免首月空值
             owned.CaptureStatistics(em.GetComponentData<CompanyStatisticData>(company));
 
             em.AddComponentData(building, owned);
+            if (!em.HasComponent<SoeEnterpriseEmployment>(building))
+                em.AddComponentData(building, SoeEnterpriseEmployment.CreateDefault());
+            SoeEmploymentSystem.SnapshotEmployeesToRoster(em, building, company);
             SoeCompanyLookup.EnsureCompanyTag(em, company, building);
 
             SoeLedger.Append(em, city, SoeLedgerEntry.KindConvert,
@@ -152,19 +257,7 @@ namespace StateOwnedEnterprise.Systems
         private void Revert(Entity entity, Entity city)
         {
             EntityManager em = EntityManager;
-            if (entity == Entity.Null || !em.Exists(entity) || em.HasComponent<Deleted>(entity)) return;
-
-            Entity building;
-            if (em.HasComponent<SoeBuildingOwned>(entity))
-            {
-                if (!em.HasComponent<Building>(entity)) return;
-                building = entity;
-            }
-            else if (!SoeCompanyLookup.IsOperatingCompany(em, entity, out building)
-                || !em.HasComponent<SoeBuildingOwned>(building))
-            {
-                return;
-            }
+            if (!TryResolveOwnedBuilding(em, entity, out Entity building)) return;
 
             SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
             SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
@@ -181,45 +274,39 @@ namespace StateOwnedEnterprise.Systems
             SoeLedger.Append(em, city, SoeLedgerEntry.KindRevert,
                 SoeLedgerEntry.ScopeTreasury, building, returned, treasury.m_Balance);
 
+            // 清除效率政策加成与员工铁饭碗保护，交还原版自由雇佣/解雇
+            if (em.HasBuffer<Efficiency>(building))
+            {
+                DynamicBuffer<Efficiency> eff = em.GetBuffer<Efficiency>(building);
+                for (int i = eff.Length - 1; i >= 0; i--)
+                {
+                    if (eff[i].m_Factor == EfficiencyFactor.GateBypass) eff.RemoveAtSwapBack(i);
+                }
+            }
+
             em.RemoveComponent<SoeBuildingOwned>(building);
+            if (em.HasComponent<SoeEnterpriseEmployment>(building))
+                em.RemoveComponent<SoeEnterpriseEmployment>(building);
+            if (em.HasBuffer<SoeProtectedEmployee>(building))
+                em.RemoveComponent<SoeProtectedEmployee>(building);
             SoeCompanyLookup.ClearCompanyTag(em, owned.m_Company, building);
         }
 
-        private void TransferCompanyCash(CompanyCashTransferRequest req, Entity city)
+        private void TransferCompanyCash(Entity target, bool toSoe, long requested, Entity city)
         {
             EntityManager em = EntityManager;
-            if (req.Target == Entity.Null || !em.Exists(req.Target) || em.HasComponent<Deleted>(req.Target)) return;
-            if (req.Amount <= 0L) return;
-
-            Entity building;
-            if (em.HasComponent<SoeBuildingOwned>(req.Target) && em.HasComponent<Building>(req.Target))
-            {
-                building = req.Target;
-            }
-            else if (!SoeCompanyLookup.IsOperatingCompany(em, req.Target, out building)
-                || !em.HasComponent<SoeBuildingOwned>(building))
-            {
-                return;
-            }
+            if (requested <= 0L || !TryResolveOwnedBuilding(em, target, out Entity building)) return;
 
             SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
-            Entity company = owned.m_Company;
-            if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity prop) || prop != building)
-            {
-                company = SoeCompanyLookup.FindCompanyOfBuilding(em, building);
-                if (company == Entity.Null || !SoeCompanyLookup.IsOperatingCompany(em, company, out prop) || prop != building)
-                    return;
-                owned.m_Company = company;
-            }
-
-            if (!em.HasBuffer<Resources>(company)) return;
+            Entity company = ResolveBoundCompany(em, building, ref owned);
+            if (company == Entity.Null || !em.HasBuffer<Resources>(company)) return;
 
             DynamicBuffer<Resources> resources = em.GetBuffer<Resources>(company);
             int before = EconomyUtils.GetResources(Resource.Money, resources);
 
-            if (req.ToSoe)
+            if (toSoe)
             {
-                if (!CompanyCashMath.ComputeCompanyToSoe(req.Amount, before, owned.m_Balance, out long plan))
+                if (!CompanyCashMath.ComputeCompanyToSoe(requested, before, owned.m_Balance, out long plan))
                     return;
 
                 EconomyUtils.AddResources(Resource.Money, -(int)plan, resources);
@@ -241,7 +328,7 @@ namespace StateOwnedEnterprise.Systems
             }
             else
             {
-                if (!CompanyCashMath.ComputeSoeToCompany(req.Amount, owned.m_Balance, before, out int plan))
+                if (!CompanyCashMath.ComputeSoeToCompany(requested, owned.m_Balance, before, out int plan))
                     return;
 
                 EconomyUtils.AddResources(Resource.Money, plan, resources);
@@ -255,6 +342,172 @@ namespace StateOwnedEnterprise.Systems
                 SoeLedger.Append(em, city, SoeLedgerEntry.KindSoeToCompany,
                     SoeLedgerEntry.ScopeCompany, building, -actual, owned.m_Balance);
             }
+        }
+
+        private void TransferTreasurySoe(Entity target, bool toSoe, long requested, Entity city)
+        {
+            EntityManager em = EntityManager;
+            if (requested <= 0L || !TryResolveOwnedBuilding(em, target, out Entity building)) return;
+
+            SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
+            SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
+
+            if (toSoe)
+            {
+                if (!CompanyCashMath.ComputeTreasuryToSoe(requested, treasury.m_Balance, owned.m_Balance, out long actual))
+                    return;
+
+                treasury.m_Balance -= actual;
+                treasury.m_LifetimeSubsidy = SafeAdd(treasury.m_LifetimeSubsidy, actual);
+                owned.m_Balance += actual;
+                owned.m_LifetimeSubsidy = SafeAdd(owned.m_LifetimeSubsidy, actual);
+
+                em.SetComponentData(city, treasury);
+                em.SetComponentData(building, owned);
+                SoeLedger.Append(em, city, SoeLedgerEntry.KindTreasuryToSoe,
+                    SoeLedgerEntry.ScopeTreasury, building, -actual, treasury.m_Balance);
+            }
+            else
+            {
+                long reserve = DividendMath.ComputeMonthlyReserve(owned.m_LastMonthWage, owned.m_LastPeriodCost);
+                if (!CompanyCashMath.ComputeSoeToTreasury(requested, owned.m_Balance, reserve, treasury.m_Balance, out long actual))
+                    return;
+
+                owned.m_Balance -= actual;
+                owned.m_LifetimeRemitted = SafeAdd(owned.m_LifetimeRemitted, actual);
+                treasury.m_Balance += actual;
+                treasury.m_LifetimeRemitted = SafeAdd(treasury.m_LifetimeRemitted, actual);
+
+                em.SetComponentData(building, owned);
+                em.SetComponentData(city, treasury);
+                SoeLedger.Append(em, city, SoeLedgerEntry.KindSoeToTreasury,
+                    SoeLedgerEntry.ScopeTreasury, building, actual, treasury.m_Balance);
+            }
+        }
+
+        private void SetCustomMaxWorkers(Entity target, int requested)
+        {
+            EntityManager em = EntityManager;
+            if (!TryResolveOwnedBuilding(em, target, out Entity building)) return;
+
+            int clamped = requested <= 0 ? 0 : (requested > SoeEnterpriseEmployment.MaxAllowedWorkers ? SoeEnterpriseEmployment.MaxAllowedWorkers : requested);
+            SoeEnterpriseEmployment cfg = em.HasComponent<SoeEnterpriseEmployment>(building)
+                ? em.GetComponentData<SoeEnterpriseEmployment>(building)
+                : SoeEnterpriseEmployment.CreateDefault();
+            cfg.m_CustomMaxWorkers = clamped;
+
+            if (em.HasComponent<SoeEnterpriseEmployment>(building))
+                em.SetComponentData(building, cfg);
+            else
+                em.AddComponentData(building, cfg);
+
+            // 立即应用到公司的 WorkProvider（暂停时也能立刻看到编制变更）
+            SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
+            Entity company = ResolveBoundCompany(em, building, ref owned);
+            if (company != Entity.Null && em.HasComponent<WorkProvider>(company))
+            {
+                int protectedCount = em.HasBuffer<SoeProtectedEmployee>(building)
+                    ? em.GetBuffer<SoeProtectedEmployee>(building, true).Length
+                    : 0;
+                WorkProvider wp = em.GetComponentData<WorkProvider>(company);
+                int effective = CompanyCashMath.ComputeEffectiveMaxWorkers(clamped, wp.m_MaxWorkers, protectedCount);
+                if (clamped > 0 || wp.m_MaxWorkers < effective)
+                {
+                    wp.m_MaxWorkers = effective;
+                    em.SetComponentData(company, wp);
+                }
+            }
+        }
+
+        private void SetTreasuryFlag(Entity city, byte flag, bool value)
+        {
+            EntityManager em = EntityManager;
+            if (!em.HasComponent<SoeTreasury>(city)) return;
+            SoeTreasury t = em.GetComponentData<SoeTreasury>(city);
+            if (flag == SoeTreasury.FlagAutoRemit) t.AutoRemit = value;
+            else if (flag == SoeTreasury.FlagAutoSubsidy) t.AutoSubsidy = value;
+            em.SetComponentData(city, t);
+        }
+
+        private void ConfirmPendingRemit(Entity city)
+        {
+            EntityManager em = EntityManager;
+            if (!em.HasComponent<SoeTreasury>(city)) return;
+
+            SoeTreasury t = em.GetComponentData<SoeTreasury>(city);
+            if (t.m_PendingRemit <= 0L) return;
+
+            long amount = t.m_PendingRemit;
+            if (!TransferMath.TryAdd(t.m_Balance, amount, out long nb))
+            {
+                Mod.Log?.Warn($"[SOE] confirmPendingRemit skipped: treasury overflow (pending={amount}, balance={t.m_Balance})");
+                return;
+            }
+
+            t.m_PendingRemit = 0L;
+            t.m_Balance = nb;
+            t.m_LifetimeRemitted = SafeAdd(t.m_LifetimeRemitted, amount);
+            em.SetComponentData(city, t);
+            SoeLedger.Append(em, city, SoeLedgerEntry.KindRemit,
+                SoeLedgerEntry.ScopeTreasury, Entity.Null, amount, t.m_Balance);
+        }
+
+        private void SetPolicyFlag(Entity city, int flag, bool enabled)
+        {
+            EntityManager em = EntityManager;
+            if (!em.HasComponent<SoeCityPolicies>(city)) return;
+            int validFlag = flag & SoeCityPolicies.AllValidFlagsMask;
+            if (validFlag == 0) return;
+
+            SoeCityPolicies p = em.GetComponentData<SoeCityPolicies>(city);
+            p.Set(validFlag, enabled);
+            em.SetComponentData(city, p);
+        }
+
+        private void SetMinWage(Entity city, int minWage)
+        {
+            EntityManager em = EntityManager;
+            if (!em.HasComponent<SoeCityPolicies>(city)) return;
+            int clamped = minWage < 0 ? 0 : (minWage > SoeCityPolicies.MaxMinWage ? SoeCityPolicies.MaxMinWage : minWage);
+            SoeCityPolicies p = em.GetComponentData<SoeCityPolicies>(city);
+            p.m_MinWage = clamped;
+            em.SetComponentData(city, p);
+        }
+
+        private static bool TryResolveOwnedBuilding(EntityManager em, Entity entity, out Entity building)
+        {
+            building = Entity.Null;
+            if (entity == Entity.Null || !em.Exists(entity) || em.HasComponent<Deleted>(entity)) return false;
+
+            if (em.HasComponent<SoeBuildingOwned>(entity) && em.HasComponent<Building>(entity))
+            {
+                building = entity;
+                return true;
+            }
+
+            if (SoeCompanyLookup.IsOperatingCompany(em, entity, out Entity prop)
+                && em.HasComponent<SoeBuildingOwned>(prop))
+            {
+                building = prop;
+                return true;
+            }
+
+            return false;
+        }
+
+        private static Entity ResolveBoundCompany(EntityManager em, Entity building, ref SoeBuildingOwned owned)
+        {
+            Entity company = owned.m_Company;
+            if (SoeCompanyLookup.IsOperatingCompany(em, company, out Entity prop) && prop == building)
+                return company;
+
+            company = SoeCompanyLookup.FindCompanyOfBuilding(em, building);
+            if (company != Entity.Null && SoeCompanyLookup.IsOperatingCompany(em, company, out prop) && prop == building)
+            {
+                owned.m_Company = company;
+                return company;
+            }
+            return Entity.Null;
         }
 
         private static long SafeAdd(long a, long b)

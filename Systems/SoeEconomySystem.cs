@@ -1,10 +1,12 @@
 using Colossal.Serialization.Entities;
 using Game;
 using Game.Buildings;
+using Game.Citizens;
 using Game.City;
 using Game.Common;
 using Game.Companies;
-using Game.Serialization;
+using Game.Economy;
+using Game.Prefabs;
 using Game.Simulation;
 using StateOwnedEnterprise.Logic;
 using Unity.Collections;
@@ -14,12 +16,7 @@ using UnityEngine.Scripting;
 namespace StateOwnedEnterprise.Systems
 {
     /// <summary>
-    /// 国企结算系统：月结上缴 / 补贴 / 欠付 / 兜底降档。
-    ///
-    /// 数据来源（反编译核实）：只读 CompanyStatisticData 的**当期值**。
-    /// 这组字段（m_Income / m_Profit / m_WagePaid / m_RentPaid / m_CostBuyResource / m_TaxPaid）
-    /// 在每个统计周期开始时被清零重算，不是累加器，取差值无意义。
-    ///
+    /// 国企结算系统：月结上缴 / 补贴 / 欠付 / 兜底降档 / 最低薪资补差 / 国企政策执行。
     /// 排序：UpdateAfter&lt;CompanyEconomyStatisticSystem&gt;，确保读到的是原版刚算完的结果。
     /// </summary>
     [Preserve]
@@ -29,6 +26,7 @@ namespace StateOwnedEnterprise.Systems
         private CitySystem m_CitySystem;
         private SimulationSystem m_SimulationSystem;
         private EntityQuery m_OwnedQuery;
+        private EntityQuery m_EconomyParamQuery;
         private uint m_LastProcessedDay = uint.MaxValue;
 
         [Preserve]
@@ -37,10 +35,15 @@ namespace StateOwnedEnterprise.Systems
             base.OnCreate();
             m_CitySystem = World.GetOrCreateSystemManaged<CitySystem>();
             m_SimulationSystem = World.GetOrCreateSystemManaged<SimulationSystem>();
-            m_OwnedQuery = GetEntityQuery(ComponentType.ReadWrite<SoeBuildingOwned>());
+            m_OwnedQuery = GetEntityQuery(new EntityQueryDesc
+            {
+                All = new[] { ComponentType.ReadWrite<SoeBuildingOwned>() },
+                None = new[] { ComponentType.ReadOnly<Deleted>(), ComponentType.ReadOnly<Game.Tools.Temp>() },
+            });
+            m_EconomyParamQuery = GetEntityQuery(ComponentType.ReadOnly<EconomyParameterData>());
         }
 
-        protected override void OnGamePreload(Purpose purpose, GameMode mode)
+        protected override void OnGamePreload(Colossal.Serialization.Entities.Purpose purpose, GameMode mode)
         {
             base.OnGamePreload(purpose, mode);
             m_LastProcessedDay = uint.MaxValue;
@@ -52,14 +55,19 @@ namespace StateOwnedEnterprise.Systems
             uint day = SoeClock.DayAtFrame(m_SimulationSystem.frameIndex);
 
             Entity city = m_CitySystem.City;
-            if (city == Entity.Null || !EntityManager.HasComponent<SoeTreasury>(city)) return;
+            if (city == Entity.Null || !EntityManager.Exists(city) || !EntityManager.HasComponent<SoeTreasury>(city)) return;
 
-            // 每个游戏日只结算一次（262,144 帧/日）
             if (day == m_LastProcessedDay) return;
             m_LastProcessedDay = day;
 
             EntityManager em = EntityManager;
             SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
+            SoeCityPolicies policies = em.HasComponent<SoeCityPolicies>(city)
+                ? em.GetComponentData<SoeCityPolicies>(city)
+                : SoeCityPolicies.CreateDefault();
+
+            bool hasEconParams = m_EconomyParamQuery.CalculateEntityCount() > 0;
+            EconomyParameterData econParams = hasEconParams ? m_EconomyParamQuery.GetSingleton<EconomyParameterData>() : default;
 
             int targetWagePct = Mod.Settings != null ? Mod.Settings.DefaultWageMultiplierPercent : 100;
             int targetWageRaw = targetWagePct * 100;
@@ -78,7 +86,6 @@ namespace StateOwnedEnterprise.Systems
                     SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
                     if (owned.m_LastSettleDay == day) continue;
 
-                    // 没有有效公司就跳过本期结算（等 CleanupSystem 重新绑定）
                     Entity company = owned.m_Company;
                     if (!SoeCompanyLookup.IsOperatingCompany(em, company, out Entity property)
                         || property != building)
@@ -89,7 +96,40 @@ namespace StateOwnedEnterprise.Systems
                     CompanyStatisticData stat = em.GetComponentData<CompanyStatisticData>(company);
                     owned.CaptureStatistics(stat);
 
-                    SettleMonth(em, city, building, targetWageMultiplier, ref owned, ref treasury, stat.m_Profit);
+                    long effectiveProfit = stat.m_Profit;
+                    if (policies.Has(SoeCityPolicies.FlagEfficiencyBoost) && effectiveProfit > 0L)
+                    {
+                        // 稳产增效激励政策：扣除 5% 正利润作绩效基金
+                        effectiveProfit -= effectiveProfit / 20L;
+                    }
+
+                    byte effectiveDividendRate = owned.m_DividendRate;
+                    if (policies.Has(SoeCityPolicies.FlagPriceControlConcession))
+                    {
+                        // 民生保供让利：上缴比例下调 20 个百分点
+                        effectiveDividendRate = effectiveDividendRate > 20 ? (byte)(effectiveDividendRate - 20) : (byte)0;
+                    }
+
+                    bool allowAutoCutWage = owned.Has(SoeBuildingOwned.FlagAutoCutWage)
+                        && !policies.Has(SoeCityPolicies.FlagIronRiceBowl);
+
+                    SettleMonth(
+                        em, city, building, targetWageMultiplier,
+                        effectiveDividendRate, allowAutoCutWage,
+                        ref owned, ref treasury, effectiveProfit);
+
+                    // 最低薪资保障：向低于最低月薪标准的在职员工家庭发放真实薪资补差
+                    if (hasEconParams && policies.Has(SoeCityPolicies.FlagMinWageGuarantee) && policies.m_MinWage > 0)
+                    {
+                        PayMinimumWageTopUp(em, city, building, company, policies.m_MinWage, econParams, ref owned, ref treasury);
+                    }
+
+                    // 国库运营纾困：若公司原版现金不足月运营成本的 50%，自动补足公司现金流
+                    if (policies.Has(SoeCityPolicies.FlagCashflowBailout) && owned.m_LastPeriodCost > 0L)
+                    {
+                        ApplyCashflowBailout(em, city, building, company, ref owned, ref treasury);
+                    }
+
                     owned.m_LastSettleDay = day;
                     treasury.m_LastSettleDay = day;
                     em.SetComponentData(building, owned);
@@ -99,12 +139,13 @@ namespace StateOwnedEnterprise.Systems
             em.SetComponentData(city, treasury);
         }
 
-        /// <summary>单个企业的周期结算。</summary>
         private static void SettleMonth(
             EntityManager em,
             Entity city,
             Entity building,
             ushort targetWageMultiplier,
+            byte effectiveDividendRate,
+            bool allowAutoCutWage,
             ref SoeBuildingOwned owned,
             ref SoeTreasury treasury,
             long profit)
@@ -114,12 +155,12 @@ namespace StateOwnedEnterprise.Systems
 
             DividendMath.SettlePeriod(
                 profit,
-                owned.m_DividendRate,
+                effectiveDividendRate,
                 owned.m_LastMonthWage,
                 owned.m_LastPeriodCost,
                 treasury.AutoRemit,
                 treasury.AutoSubsidy,
-                owned.Has(SoeBuildingOwned.FlagAutoCutWage),
+                allowAutoCutWage,
                 owned.Has(SoeBuildingOwned.FlagAutoCutProduction),
                 targetWageMultiplier,
                 owned.m_LossToleranceDays,
@@ -166,6 +207,153 @@ namespace StateOwnedEnterprise.Systems
             {
                 SoeLedger.Append(em, city, SoeLedgerEntry.KindArrears,
                     SoeLedgerEntry.ScopeCompany, building, arrearsDelta, owned.m_Balance);
+            }
+        }
+
+        private static void PayMinimumWageTopUp(
+            EntityManager em,
+            Entity city,
+            Entity building,
+            Entity company,
+            int minWage,
+            EconomyParameterData econParams,
+            ref SoeBuildingOwned owned,
+            ref SoeTreasury treasury)
+        {
+            if (!em.HasBuffer<Employee>(company)) return;
+
+            DynamicBuffer<Employee> employees = em.GetBuffer<Employee>(company, true);
+            long totalPaidFromSoe = 0L;
+            long totalPaidFromTreasury = 0L;
+            long totalShortfall = 0L;
+
+            for (int i = 0; i < employees.Length; i++)
+            {
+                Entity worker = employees[i].m_Worker;
+                if (SoeEmploymentSystem.IsWorkerDeadOrGone(em, worker)) continue;
+                if (!em.HasComponent<HouseholdMember>(worker)) continue;
+
+                Entity household = em.GetComponentData<HouseholdMember>(worker).m_Household;
+                if (household == Entity.Null || !em.Exists(household) || em.HasComponent<Deleted>(household)) continue;
+                if (!em.HasBuffer<Resources>(household)) continue;
+
+                int vanillaWage = econParams.GetWage(employees[i].m_Level);
+                long topUp = CompanyCashMath.ComputeWageTopUp(vanillaWage, minWage);
+                if (topUp <= 0L) continue;
+
+                // 优先从国企账户支付，不足由国库在开启自动补亏时垫付
+                long fromSoe = owned.m_Balance > 0L ? (topUp < owned.m_Balance ? topUp : owned.m_Balance) : 0L;
+                long remain = topUp - fromSoe;
+                long fromTreasury = 0L;
+                if (remain > 0L && treasury.AutoSubsidy && treasury.m_Balance > 0L)
+                {
+                    fromTreasury = remain < treasury.m_Balance ? remain : treasury.m_Balance;
+                    remain -= fromTreasury;
+                }
+
+                long actualPaid = fromSoe + fromTreasury;
+                if (actualPaid > 0L)
+                {
+                    DynamicBuffer<Resources> hhRes = em.GetBuffer<Resources>(household);
+                    int before = EconomyUtils.GetResources(Resource.Money, hhRes);
+                    long headroom = (long)int.MaxValue - (long)before;
+                    if (headroom > 0L)
+                    {
+                        int credit = actualPaid > headroom ? (int)headroom : (int)actualPaid;
+                        EconomyUtils.AddResources(Resource.Money, credit, hhRes);
+                        int after = EconomyUtils.GetResources(Resource.Money, hhRes);
+                        long credited = (long)after - (long)before;
+                        if (credited > 0L)
+                        {
+                            long deductSoe = credited < fromSoe ? credited : fromSoe;
+                            long deductTreasury = credited - deductSoe;
+                            owned.m_Balance -= deductSoe;
+                            treasury.m_Balance -= deductTreasury;
+                            totalPaidFromSoe += deductSoe;
+                            totalPaidFromTreasury += deductTreasury;
+                        }
+                    }
+                }
+
+                if (remain > 0L)
+                {
+                    totalShortfall = SafeAdd(totalShortfall, remain);
+                }
+            }
+
+            if (totalPaidFromTreasury > 0L)
+            {
+                treasury.m_LifetimeSubsidy = SafeAdd(treasury.m_LifetimeSubsidy, totalPaidFromTreasury);
+                owned.m_LifetimeSubsidy = SafeAdd(owned.m_LifetimeSubsidy, totalPaidFromTreasury);
+            }
+
+            long totalPaid = totalPaidFromSoe + totalPaidFromTreasury;
+            if (totalPaid > 0L)
+            {
+                SoeLedger.Append(em, city, SoeLedgerEntry.KindWageDelta,
+                    totalPaidFromTreasury > 0L ? SoeLedgerEntry.ScopeTreasury : SoeLedgerEntry.ScopeCompany,
+                    building, -totalPaid,
+                    totalPaidFromTreasury > 0L ? treasury.m_Balance : owned.m_Balance);
+            }
+
+            if (totalShortfall > 0L)
+            {
+                owned.m_Arrears = SafeAdd(owned.m_Arrears, totalShortfall);
+            }
+        }
+
+        private static void ApplyCashflowBailout(
+            EntityManager em,
+            Entity city,
+            Entity building,
+            Entity company,
+            ref SoeBuildingOwned owned,
+            ref SoeTreasury treasury)
+        {
+            if (!em.HasBuffer<Resources>(company)) return;
+            DynamicBuffer<Resources> res = em.GetBuffer<Resources>(company);
+            int currentCash = EconomyUtils.GetResources(Resource.Money, res);
+            long targetCash = owned.m_LastPeriodCost / 2L;
+            if (targetCash > int.MaxValue) targetCash = int.MaxValue;
+            if (currentCash >= targetCash) return;
+
+            long gap = targetCash - currentCash;
+            long injected = 0L;
+
+            // 先从国企账户划转
+            if (CompanyCashMath.ComputeSoeToCompany(gap, owned.m_Balance, currentCash, out int fromSoe))
+            {
+                EconomyUtils.AddResources(Resource.Money, fromSoe, res);
+                int after = EconomyUtils.GetResources(Resource.Money, res);
+                long actual = (long)after - (long)currentCash;
+                if (actual > 0L)
+                {
+                    if (actual > owned.m_Balance) actual = owned.m_Balance;
+                    owned.m_Balance -= actual;
+                    currentCash = after;
+                    gap -= actual;
+                    injected += actual;
+                    SoeLedger.Append(em, city, SoeLedgerEntry.KindSoeToCompany,
+                        SoeLedgerEntry.ScopeCompany, building, -actual, owned.m_Balance);
+                }
+            }
+
+            // 若仍缺口且开启自动补亏，从国库直补公司运营现金
+            if (gap > 0L && treasury.AutoSubsidy && CompanyCashMath.ComputeSoeToCompany(gap, treasury.m_Balance, currentCash, out int fromTreasury))
+            {
+                EconomyUtils.AddResources(Resource.Money, fromTreasury, res);
+                int after = EconomyUtils.GetResources(Resource.Money, res);
+                long actual = (long)after - (long)currentCash;
+                if (actual > 0L)
+                {
+                    if (actual > treasury.m_Balance) actual = treasury.m_Balance;
+                    treasury.m_Balance -= actual;
+                    treasury.m_LifetimeSubsidy = SafeAdd(treasury.m_LifetimeSubsidy, actual);
+                    owned.m_LifetimeSubsidy = SafeAdd(owned.m_LifetimeSubsidy, actual);
+                    injected += actual;
+                    SoeLedger.Append(em, city, SoeLedgerEntry.KindSubsidy,
+                        SoeLedgerEntry.ScopeTreasury, building, -actual, treasury.m_Balance);
+                }
             }
         }
 

@@ -58,6 +58,14 @@ $required = @(
     @{ Type = 'Game.Economy.Resource';         Member = 'Money' },
     @{ Type = 'Game.Economy.EconomyUtils';     Member = 'GetResources' },
     @{ Type = 'Game.Economy.EconomyUtils';     Member = 'AddResources' },
+    @{ Type = 'Game.Companies.WorkProvider';   Member = 'm_MaxWorkers' },
+    @{ Type = 'Game.Companies.Employee';       Member = 'm_Worker' },
+    @{ Type = 'Game.Citizens.Worker';          Member = 'm_Workplace' },
+    @{ Type = 'Game.Citizens.Citizen';         Member = 'GetEducationLevel' },
+    @{ Type = 'Game.Citizens.CitizenUtils';    Member = 'IsDead' },
+    @{ Type = 'Game.Agents.MovingAway';        Member = $null },
+    @{ Type = 'Game.Buildings.Efficiency';     Member = 'm_Factor' },
+    @{ Type = 'Game.Prefabs.EconomyParameterData'; Member = 'GetWage' },
     @{ Type = 'Game.Serialization.SaveGameSystem'; Member = $null },
     @{ Type = 'Game.UpdateSystem'; Member = 'UpdateBefore' },
     @{ Type = 'Unity.Entities.ICleanupComponentData'; Member = $null }
@@ -113,7 +121,8 @@ foreach ($req in $required) {
 # 额外：确认我们自己的组件都能找到对应类型引用
 $ownTypes = @('StateOwnedEnterprise.SoeTreasury','StateOwnedEnterprise.SoeBuildingOwned',
               'StateOwnedEnterprise.SoeCompanyTag','StateOwnedEnterprise.SoeLedgerEntry',
-              'StateOwnedEnterprise.SoeRecoveryEntry')
+              'StateOwnedEnterprise.SoeRecoveryEntry','StateOwnedEnterprise.SoeCityPolicies',
+              'StateOwnedEnterprise.SoeEnterpriseEmployment','StateOwnedEnterprise.SoeProtectedEmployee')
 foreach ($t in $ownTypes) {
     $found = $asm.MainModule.GetType($t)
     if ($null -eq $found) { [void]$errors.Add("missing own type: $t") }

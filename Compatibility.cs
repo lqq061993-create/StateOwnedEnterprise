@@ -45,17 +45,27 @@ namespace StateOwnedEnterprise
                     && HasField(game, "Game.Companies.CompanyStatisticData", "m_Profit", BindingFlags.Public | BindingFlags.Instance)
                     && HasField(game, "Game.Companies.CompanyStatisticData", "m_WagePaid", BindingFlags.Public | BindingFlags.Instance);
 
-                // 引用方向：PropertyRenter 必须挂在公司侧并指向建筑，同时验证公司资金缓冲 API
+                // 引用方向：PropertyRenter 必须挂在公司侧并指向建筑，同时验证公司资金、就业与薪资 API
                 HasConversionApi =
                     HasField(game, "Game.Buildings.PropertyRenter", "m_Property", BindingFlags.Public | BindingFlags.Instance)
                     && HasField(game, "Game.Buildings.Renter", "m_Renter", BindingFlags.Public | BindingFlags.Instance)
                     && TypeExists(game, "Game.Prefabs.CompanyObject")
                     && TypeExists(game, "Game.Economy.Resources")
                     && TypeExists(game, "Game.Economy.Resource")
+                    && TypeExists(game, "Game.Companies.WorkProvider")
+                    && TypeExists(game, "Game.Companies.Employee")
+                    && TypeExists(game, "Game.Citizens.Worker")
+                    && TypeExists(game, "Game.Citizens.Citizen")
+                    && TypeExists(game, "Game.Agents.MovingAway")
+                    && TypeExists(game, "Game.Buildings.Efficiency")
                     && HasMethod(game, "Game.Economy.EconomyUtils", "GetResources", BindingFlags.Public | BindingFlags.Static,
                         typeof(Game.Economy.Resource), typeof(Unity.Entities.DynamicBuffer<Game.Economy.Resources>))
                     && HasMethod(game, "Game.Economy.EconomyUtils", "AddResources", BindingFlags.Public | BindingFlags.Static,
-                        typeof(Game.Economy.Resource), typeof(int), typeof(Unity.Entities.DynamicBuffer<Game.Economy.Resources>));
+                        typeof(Game.Economy.Resource), typeof(int), typeof(Unity.Entities.DynamicBuffer<Game.Economy.Resources>))
+                    && HasMethod(game, "Game.Citizens.CitizenUtils", "IsDead", BindingFlags.Public | BindingFlags.Static,
+                        typeof(Unity.Entities.EntityManager), typeof(Unity.Entities.Entity))
+                    && HasMethod(game, "Game.Prefabs.EconomyParameterData", "GetWage", BindingFlags.Public | BindingFlags.Instance,
+                        typeof(int), typeof(bool));
 
                 HasLedgerApi = true;
             }
