@@ -25,6 +25,10 @@ export const companiesJson$ = bindValue<string>(GROUP, "companiesJson", "[]");
 export const ledgerJson$ = bindValue<string>(GROUP, "ledgerJson", "[]");
 export const selectedBuildingJson$ = bindValue<string>(GROUP, "selectedBuildingJson", "null");
 export const enablePanelHotkey$ = bindValue<boolean>(GROUP, "enablePanelHotkey", true);
+/** 面板标题栏版本号：由 C# 侧从 Mod.ModVersion 推送，避免 UI 里再写死一份。 */
+export const modVersion$ = bindValue<string>(GROUP, "modVersion", "0.0.0");
+/** 最近一次被中途放弃的转账说明（空串表示没有）。 */
+export const transferNotice$ = bindValue<string>(GROUP, "transferNotice", "");
 
 export const POLICY_IRON_RICE_BOWL = 1 << 0;
 export const POLICY_HIRE_UNEMPLOYED = 1 << 1;
@@ -139,6 +143,7 @@ export const LEDGER_KIND_FALLBACK: Record<number, string> = {
     12: "国企拨付公司",
     13: "国库注资国企",
     14: "国企提取入库",
+    15: "转账已取消",
 };
 
 export function parseCompanies(json: string): SoeCompany[] {

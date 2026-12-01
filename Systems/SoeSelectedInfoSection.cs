@@ -113,7 +113,7 @@ namespace StateOwnedEnterprise.Systems
             snap.CompanyCash = cash;
             snap.Balance = owned.m_Balance;
             snap.Reserve = DividendMath.ComputeMonthlyReserve(owned.m_LastMonthWage, owned.m_LastPeriodCost);
-            snap.Arrears = owned.m_Arrears;
+            snap.Arrears = SoeWageDebt.Outstanding(em, building, owned.m_Arrears);
             snap.DividendRate = owned.m_DividendRate;
             snap.DaysInLoss = owned.m_DaysInLoss;
             FillEmploymentStats(em, building, company, ref snap);

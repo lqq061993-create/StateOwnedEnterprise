@@ -66,7 +66,7 @@ export const SoeSelectedSection: React.FC<SoeSelectedSectionProps> = ({ info: in
                         label={t("SOE:WORKERS_LABEL", "Employees (protected)")}
                         value={`${workerCount} / ${maxWorkers} (${protectedCount})`}
                     />
-                    <StatRow label={t("SOE:RESERVE_30D", "30d reserve")} value={formatMoney(info.reserve)} />
+                    <StatRow label={t("SOE:RESERVE_30D", "1-month reserve")} value={formatMoney(info.reserve)} />
                     <StatRow label={t("SOE:DIVIDEND_RATE", "Dividend rate")} value={`${info.dividendRate}%`} />
                     {info.arrears !== "0" && (
                         <StatRow label={t("SOE:ARREARS", "Arrears")} value={formatMoney(info.arrears)} warn />

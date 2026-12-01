@@ -89,6 +89,15 @@ namespace StateOwnedEnterprise
             reader.Read(out m_PendingRemit);
             reader.Read(out m_LastSettleDay);
             reader.Read(out m_Flags);
+
+            // 布局变更时在这里按 m_Version 分支（v1 为初始布局，v0.2.2 未新增字段）。
+            if (m_Version > CurrentVersion)
+            {
+                Mod.Log?.Warn($"[SOE] SoeTreasury: unsupported format version {m_Version}, values may be misaligned");
+                m_Version = CurrentVersion;
+            }
+
+            if (m_Balance < 0L) m_Balance = 0L;
         }
     }
 }

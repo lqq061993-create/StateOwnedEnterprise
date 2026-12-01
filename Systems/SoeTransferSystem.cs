@@ -50,6 +50,30 @@ namespace StateOwnedEnterprise.Systems
         /// <summary>连续多少帧没有进展就放弃本笔（防止死循环占帧）。</summary>
         private const int MaxGuardTicks = 300;
 
+        /// <summary>最近一次被中途放弃的原因（UI 只读；成功完成一笔后清空）。</summary>
+        public string LastNotice { get; private set; }
+
+        /// <summary>
+        /// 放弃当前这笔转账：留一条 UI 可见的说明，并记一条「已取消」流水，
+        /// 避免队列被静默清空、玩家以为钱转过去了。
+        /// </summary>
+        private void CancelWithNotice(Entity city, string notice)
+        {
+            LastNotice = notice;
+            Mod.Log?.Warn("[SOE] " + notice);
+            m_HasPending = false;
+            m_PendingAmount = 0L;
+            m_GuardTicks = 0;
+
+            EntityManager em = EntityManager;
+            if (em.Exists(city) && em.HasComponent<SoeTreasury>(city))
+            {
+                SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
+                SoeLedger.Append(em, city, SoeLedgerEntry.KindTransferCancelled,
+                    SoeLedgerEntry.ScopeTreasury, Entity.Null, 0L, treasury.m_Balance);
+            }
+        }
+
         [Preserve]
         protected override void OnCreate()
         {
@@ -121,25 +145,23 @@ namespace StateOwnedEnterprise.Systems
             // 无限资金模式：读数不可信，拒绝互换
             if (money.m_Unlimited)
             {
-                Mod.Log?.Warn("[SOE] transfer refused: city runs in unlimited money mode");
                 CancelPending();
+                CancelWithNotice(city, "transfer refused: city runs in unlimited money mode");
                 return;
             }
 
             long step = TransferMath.StepAmount(m_PendingAmount, 0);
-            if (step <= 0L) { m_HasPending = false; m_PendingAmount = 0L; return; }
+            if (step <= 0L) { CancelWithNotice(city, "transfer stopped: nothing left to move"); return; }
 
             if (m_PendingDir == SoeTransferRequest.Dir.Deposit)
             {
                 step = TransferMath.ClampDeposit(step, money.money);
-                if (step <= 0L) { m_HasPending = false; m_PendingAmount = 0L; return; }
+                if (step <= 0L) { CancelWithNotice(city, "deposit stopped: city money is empty"); return; }
 
                 SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
                 if (TransferMath.WouldOverflow(treasury.m_Balance, step))
                 {
-                    Mod.Log?.Warn("[SOE] deposit refused: treasury overflow");
-                    m_HasPending = false;
-                    m_PendingAmount = 0L;
+                    CancelWithNotice(city, "deposit refused: treasury is full");
                     return;
                 }
 
@@ -151,12 +173,17 @@ namespace StateOwnedEnterprise.Systems
                 long actual = before - afterMoney;
                 if (actual != step)
                 {
-                    // 与其它写入者冲突：把实际扣除量记进国库，并把差额告警
+                    // 回读的是本模组刚写入的同一份组件，单线程下正常应恒等。
+                    // 出现差额说明本帧内还有别的系统改写过 PlayerMoney（例如排队中的经济结算），
+                    // 此时以实际扣减量为准记账，避免国库多记。
                     Mod.Log?.Warn($"[SOE] deposit delta mismatch: expected={step} actual={actual}");
                     if (actual <= 0L)
                     {
-                        // 一分没进去，本帧放弃重试
-                        if (++m_GuardTicks > MaxGuardTicks) { m_HasPending = false; m_PendingAmount = 0L; }
+                        // 一分没进去：累计无进展帧数，超过上限就带说明放弃本笔
+                        if (++m_GuardTicks > MaxGuardTicks)
+                        {
+                            CancelWithNotice(city, "deposit cancelled: city money did not move");
+                        }
                         return;
                     }
                     step = actual;
@@ -174,15 +201,13 @@ namespace StateOwnedEnterprise.Systems
             {
                 SoeTreasury treasury = em.GetComponentData<SoeTreasury>(city);
                 step = TransferMath.ClampWithdraw(step, treasury.m_Balance);
-                if (step <= 0L) { m_HasPending = false; m_PendingAmount = 0L; return; }
+                if (step <= 0L) { CancelWithNotice(city, "withdraw stopped: treasury is empty"); return; }
 
                 long currentCityMoney = money.money;
                 long headroom = TransferMath.PlayerMoneyCap - currentCityMoney;
                 if (headroom <= 0L)
                 {
-                    Mod.Log?.Warn($"[SOE] withdraw stopped: city money at cap ({currentCityMoney})");
-                    m_HasPending = false;
-                    m_PendingAmount = 0L;
+                    CancelWithNotice(city, $"withdraw stopped: city money already at cap ({currentCityMoney})");
                     return;
                 }
                 if (step > headroom) step = headroom;
@@ -195,7 +220,10 @@ namespace StateOwnedEnterprise.Systems
                 long actual = afterMoney - before;
                 if (actual <= 0L)
                 {
-                    if (++m_GuardTicks > MaxGuardTicks) { m_HasPending = false; m_PendingAmount = 0L; }
+                    if (++m_GuardTicks > MaxGuardTicks)
+                    {
+                        CancelWithNotice(city, "withdraw cancelled: city money did not move");
+                    }
                     return;
                 }
                 if (actual != step) step = actual;
@@ -210,6 +238,7 @@ namespace StateOwnedEnterprise.Systems
 
                 if (afterMoney >= TransferMath.PlayerMoneyCap)
                 {
+                    LastNotice = "withdraw completed early: city money reached the cap";
                     Mod.Log?.Info($"[SOE] withdraw completed early: city money reached cap ({afterMoney})");
                     m_GuardTicks = 0;
                     m_HasPending = false;
@@ -222,6 +251,7 @@ namespace StateOwnedEnterprise.Systems
             m_PendingAmount -= step;
             if (m_PendingAmount <= 0L)
             {
+                LastNotice = null;
                 m_HasPending = false;
                 m_PendingAmount = 0L;
             }

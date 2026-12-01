@@ -38,6 +38,14 @@ namespace StateOwnedEnterprise
         {
             reader.Read(out m_Version);
             reader.Read(out m_Building);
+
+            // 布局变更时在这里按 m_Version 分支（v1 为初始布局，v0.2.2 未新增字段）。
+            if (m_Version > CurrentVersion)
+            {
+                Mod.Log?.Warn($"[SOE] SoeCompanyTag: unsupported format version {m_Version}, values may be misaligned");
+                m_Version = CurrentVersion;
+            }
+            if (m_Version < 1) m_Building = Entity.Null;
         }
     }
 }

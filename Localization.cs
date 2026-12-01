@@ -190,6 +190,7 @@ namespace StateOwnedEnterprise
             ("SOE:LEDGER_KIND_12",     "SOE -> Company",                  "国企拨付公司",                     "國企撥付公司"),
             ("SOE:LEDGER_KIND_13",     "Treasury -> SOE",                 "国库注资国企",                     "國庫注資國企"),
             ("SOE:LEDGER_KIND_14",     "SOE -> Treasury",                 "国企提取入库",                     "國企提取入庫"),
+            ("SOE:LEDGER_KIND_15",     "Transfer cancelled",              "转账已取消",                       "轉帳已取消"),
             ("SOE:CONVERT",            "Nationalize",                     "转为国企",                         "轉為國企"),
             ("SOE:REVERT",             "Privatize",                       "转回私营",                         "轉回私營"),
             ("SOE:AUTO_REMIT",         "Auto remit (off by default)",     "自动上缴（默认关闭）",             "自動上繳（預設關閉）"),
@@ -199,7 +200,7 @@ namespace StateOwnedEnterprise
             ("SOE:PROD_INTENSITY",     "Ledger production intensity",     "账面生产强度",                     "帳面生產強度"),
             ("SOE:LOSS_ALERT",         "prolonged loss",                  "持续亏损",                         "持續虧損"),
             ("SOE:LOSS_TOLERANCE",     "Loss tolerance (days)",           "亏损容忍期（天）",                 "虧損容忍期（天）"),
-            ("SOE:RESERVE_HINT",       "30-day reserve is locked",        "30 天运营资金已锁定",              "30 天營運資金已鎖定"),
+            ("SOE:RESERVE_HINT",       "One month of operating funds is locked", "1 个月运营资金已锁定",            "1 個月營運資金已鎖定"),
             ("SOE:ARREARS",            "Arrears",                         "欠付",                             "欠付"),
             ("SOE:LIFETIME_REMITTED",  "Total remitted",                  "累计上缴",                         "累計上繳"),
             ("SOE:LIFETIME_SUBSIDY",   "Total subsidy",                   "累计补贴",                         "累計補貼"),
@@ -209,6 +210,7 @@ namespace StateOwnedEnterprise
             ("SOE:COMPANY_COUNT",      "Enterprise count",                "国企数量",                         "國企數量"),
             ("SOE:IRON_RICE_BOWL",     "Job guarantee flag",              "岗位保障标记",                     "職位保障標記"),
             ("SOE:UNLIMITED_REFUSED",  "Unlimited money: transfers off",  "无限资金模式：互换已禁用",         "無限資金模式：互換已停用"),
+            ("SOE:TRANSFER_NOTICE",    "Transfer notice",                 "转账提示",                         "轉帳提示"),
             ("SOE:EMPTY_STATE",        "No state-owned enterprises yet. Select an operating building to nationalize it.",
                                        "还没有国有企业。选中一栋经营性建筑后可从建筑面板或上方卡片转换。",
                                        "尚未有國營企業。選取一棟經營性建築後，可從建築面板或上方卡片轉換。"),
@@ -223,9 +225,10 @@ namespace StateOwnedEnterprise
             ("SOE:STATUS_PRIVATE",     "Private operating company",       "私营经营企业",                     "私營經營企業"),
             ("SOE:BUILDING_PREFIX",    "Building #",                      "建筑 #",                           "建築 #"),
             ("SOE:STATUS_NORMAL",      "Healthy",                         "运转正常",                         "運作正常"),
-            ("SOE:BALANCE_RESERVE",    "Balance / 30d reserve",           "余额 / 30 天准备金",               "餘額 / 30 天準備金"),
+            ("SOE:BALANCE_RESERVE",    "Balance / 1-month reserve",        "余额 / 1 个月准备金",              "餘額 / 1 個月準備金"),
             ("SOE:ACCOUNT_BALANCE",    "Account balance",                 "账户余额",                         "帳戶餘額"),
-            ("SOE:RESERVE_30D",        "30d reserve",                     "30 天准备金",                      "30 天準備金"),
+            ("SOE:RESERVE_30D",        "1-month reserve",                 "1 个月准备金",                     "1 個月準備金"),
+            ("SOE:ACCOUNTING_NOTE",    "Ledger figures (not cash in game)", "账面数值（非游戏内现金）",         "帳面數值（非遊戲內現金）"),
             ("SOE:LAST_PROFIT",        "Last profit/loss",                "上期盈亏",                         "上期盈虧"),
             ("SOE:DAYS_IN_LOSS",       "Loss streak",                     "连续亏损",                         "連續虧損"),
             ("SOE:PERIOD_UNIT",        "periods",                         "期",                               "期"),
@@ -302,9 +305,10 @@ namespace StateOwnedEnterprise
             {
                 manager.AddSource(localeId, source);
             }
-            catch
+            catch (System.Exception ex)
             {
-                // 本地化失败不影响模组运行
+                // 本地化失败不影响模组运行，但要留下痕迹：否则界面上只会静默显示键名
+                Mod.Log?.Warn($"[SOE] localization source '{localeId}' rejected: {ex.GetType().Name}: {ex.Message}");
             }
         }
     }

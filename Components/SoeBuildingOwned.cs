@@ -153,6 +153,13 @@ namespace StateOwnedEnterprise
             reader.Read(out m_DaysInLoss);
             reader.Read(out m_Flags);
             reader.Read(out m_LastSettleDay);
+
+            // 布局变更时在这里按 m_Version 分支（v1 为初始布局，v0.2.2 未新增字段）。
+            if (m_Version > CurrentVersion)
+            {
+                Mod.Log?.Warn($"[SOE] SoeBuildingOwned: unsupported format version {m_Version}, values may be misaligned");
+                m_Version = CurrentVersion;
+            }
         }
     }
 }

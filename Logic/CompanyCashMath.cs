@@ -126,6 +126,12 @@ namespace StateOwnedEnterprise.Logic
 
         /// <summary>
         /// 计算生效员工编制：自定义值在 1..500 内生效（0 表示跟随原版），且绝不低于当前受保护在职人数。
+        /// <para>
+        /// vanillaMaxWorkers 必须是**接管前**的原版编制上限（见 SoeEnterpriseEmployment.m_VanillaMaxWorkers）。
+        /// 传入当前已被模组改写过的 WorkProvider.m_MaxWorkers 会让「跟随原版」失效——
+        /// 因为 0 分支会把它当成原版值原样返回（v0.2.1 缺陷，见 docs/code-review-v0.2.1.md P1-1）。
+        /// 快照未知时传当前值即可：目标等于现值，调用方不应再写回。
+        /// </para>
         /// </summary>
         public static int ComputeEffectiveMaxWorkers(int customMaxWorkers, int vanillaMaxWorkers, int protectedCount)
         {

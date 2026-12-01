@@ -12,24 +12,11 @@ namespace StateOwnedEnterprise.Logic
     /// </summary>
     public static class DividendMath
     {
-        /// <summary>保留金：30 天运营资金 = 上月工资 + 当期成本折算。不可关闭。</summary>
-        public static long ComputeReserve(long lastMonthWage, long lastPeriodCost, int periodsPerDay)
-        {
-            long wage = lastMonthWage < 0L ? 0L : lastMonthWage;
-            long cost = lastPeriodCost < 0L ? 0L : lastPeriodCost;
-            // lastPeriodCost 是单个统计周期的成本，乘以 periodsPerDay 得到一天，再乘 30 天。
-            long daily = 0L;
-            if (periodsPerDay > 0 && cost > 0L)
-            {
-                long mul = (long)cost * periodsPerDay;
-                daily = mul < 0L ? long.MaxValue : mul;
-            }
-            long monthly = daily > 0L && daily > (long.MaxValue / 30) ? long.MaxValue : daily * 30L;
-            if (wage > 0L && monthly > long.MaxValue - wage) return long.MaxValue;
-            return wage + monthly;
-        }
-
-        /// <summary>月度准备金：取上月工资与当期月总成本中的较大值（非负）。</summary>
+        /// <summary>
+        /// 运营准备金：取上个经济月工资与当期成本的较大值（非负）。
+        /// CS2 里一个日夜循环就是一个经济月，所以「一个月」就是一次统计周期的口径，
+        /// UI/文档统一称「1 个月运营准备金」。
+        /// </summary>
         public static long ComputeMonthlyReserve(long lastMonthWage, long lastMonthTotalCost)
         {
             return Math.Max(Math.Max(0L, lastMonthWage), Math.Max(0L, lastMonthTotalCost));
@@ -137,15 +124,6 @@ namespace StateOwnedEnterprise.Logic
             return (byte)next;
         }
 
-        /// <summary>把游戏帧数折算成游戏日序号。</summary>
-        public static uint FrameToDay(uint frameIndex, int periodsPerDay, int framesPerPeriod)
-        {
-            long framesPerDay = (long)periodsPerDay * framesPerPeriod;
-            if (framesPerDay <= 0L) return 0u;
-            long day = frameIndex / framesPerDay;
-            return day > uint.MaxValue ? uint.MaxValue : (uint)day;
-        }
-
         /// <summary>
         /// 单个结算周期的纯逻辑账本结算（不依赖 Unity）。
         /// </summary>
@@ -170,7 +148,8 @@ namespace StateOwnedEnterprise.Logic
             out long remitted,
             out long paidSubsidy,
             out long arrearsDelta,
-            out long absorbedLoss)
+            out long absorbedLoss,
+            long wageReserve = 0L)
         {
             remitted = 0L;
             paidSubsidy = 0L;
@@ -186,7 +165,7 @@ namespace StateOwnedEnterprise.Logic
                 balance = SafeAdd(balance, profit);
 
                 long reserve = ComputeMonthlyReserve(lastMonthWage, lastPeriodCost);
-                long avail = ComputeMaxWithdraw(balance, reserve);
+                long avail = ComputeMaxWithdraw(balance, SafeAdd(reserve, Math.Max(0L, wageReserve)));
                 long repay = Math.Min(arrears, avail);
                 balance -= repay;
                 arrears -= repay;

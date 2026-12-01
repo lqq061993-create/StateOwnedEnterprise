@@ -13,7 +13,6 @@ namespace StateOwnedEnterprise
     {
         public static bool CanRun { get; private set; } = true;
         public static bool HasTreasuryApi { get; private set; } = true;
-        public static bool HasLedgerApi { get; private set; } = true;
         public static bool HasConversionApi { get; private set; } = true;
         public static bool HasMoneyApi { get; private set; } = true;
         public static string DetectedMvid { get; private set; } = "unknown";
@@ -32,11 +31,12 @@ namespace StateOwnedEnterprise
                 Assembly game = typeof(Game.City.PlayerMoney).Assembly;
                 DetectedMvid = game.ManifestModule.ModuleVersionId.ToString("N").ToUpperInvariant();
 
-                // PlayerMoney：money getter + Add + Subtract 必须存在，且 m_Unlimited 可读
+                // PlayerMoney：money getter + Add(int) + Subtract(int) 必须存在，且 m_Unlimited 可读。
+                // 这里按签名精确匹配：同类重载在游戏更新里增删是常态，按名字匹配会误报「可用」。
                 HasMoneyApi =
-                    HasMember(game, "Game.City.PlayerMoney", "get_money", BindingFlags.Public | BindingFlags.Instance)
-                    && HasMember(game, "Game.City.PlayerMoney", "Add", BindingFlags.Public | BindingFlags.Instance)
-                    && HasMember(game, "Game.City.PlayerMoney", "Subtract", BindingFlags.Public | BindingFlags.Instance)
+                    HasMethod(game, "Game.City.PlayerMoney", "get_money", BindingFlags.Public | BindingFlags.Instance, Type.EmptyTypes)
+                    && HasMethod(game, "Game.City.PlayerMoney", "Add", BindingFlags.Public | BindingFlags.Instance, typeof(int))
+                    && HasMethod(game, "Game.City.PlayerMoney", "Subtract", BindingFlags.Public | BindingFlags.Instance, typeof(int))
                     && HasField(game, "Game.City.PlayerMoney", "m_Unlimited", BindingFlags.Public | BindingFlags.Instance);
 
                 // 统计组件：结算数据源
@@ -64,10 +64,9 @@ namespace StateOwnedEnterprise
                         typeof(Game.Economy.Resource), typeof(int), typeof(Unity.Entities.DynamicBuffer<Game.Economy.Resources>))
                     && HasMethod(game, "Game.Citizens.CitizenUtils", "IsDead", BindingFlags.Public | BindingFlags.Static,
                         typeof(Unity.Entities.EntityManager), typeof(Unity.Entities.Entity))
+                    // 与 SoeEconomySystem 实际调用保持一致：单参 GetWage(int)
                     && HasMethod(game, "Game.Prefabs.EconomyParameterData", "GetWage", BindingFlags.Public | BindingFlags.Instance,
-                        typeof(int), typeof(bool));
-
-                HasLedgerApi = true;
+                        typeof(int));
             }
             catch (Exception ex)
             {
@@ -97,18 +96,6 @@ namespace StateOwnedEnterprise
         }
 
         private static bool TypeExists(Assembly asm, string fullName) => asm.GetType(fullName, false) != null;
-
-        private static bool HasMember(Assembly asm, string typeName, string member, BindingFlags flags)
-        {
-            Type t = asm.GetType(typeName, false);
-            if (t == null) return false;
-            MethodInfo[] methods = t.GetMethods(flags);
-            for (int i = 0; i < methods.Length; i++)
-            {
-                if (methods[i].Name == member) return true;
-            }
-            return false;
-        }
 
         private static bool HasMethod(Assembly asm, string typeName, string member, BindingFlags flags, params Type[] parameterTypes)
         {

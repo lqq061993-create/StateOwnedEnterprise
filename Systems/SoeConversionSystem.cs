@@ -249,8 +249,16 @@ namespace StateOwnedEnterprise.Systems
             owned.CaptureStatistics(em.GetComponentData<CompanyStatisticData>(company));
 
             em.AddComponentData(building, owned);
-            if (!em.HasComponent<SoeEnterpriseEmployment>(building))
-                em.AddComponentData(building, SoeEnterpriseEmployment.CreateDefault());
+            if (em.HasComponent<WorkProvider>(company))
+            {
+                bool hasEmployment = em.HasComponent<SoeEnterpriseEmployment>(building);
+                SoeEnterpriseEmployment employment = hasEmployment
+                    ? em.GetComponentData<SoeEnterpriseEmployment>(building)
+                    : SoeEnterpriseEmployment.CreateDefault();
+                employment.BindCompany(company, Entity.Null, em.GetComponentData<WorkProvider>(company).m_MaxWorkers);
+                if (hasEmployment) em.SetComponentData(building, employment);
+                else em.AddComponentData(building, employment);
+            }
             SoeEmploymentSystem.SnapshotEmployeesToRoster(em, building, company);
             SoeCompanyLookup.EnsureCompanyTag(em, company, building);
 
@@ -278,15 +286,24 @@ namespace StateOwnedEnterprise.Systems
             SoeLedger.Append(em, city, SoeLedgerEntry.KindRevert,
                 SoeLedgerEntry.ScopeTreasury, building, returned, treasury.m_Balance);
 
-            // 清除效率政策加成与员工铁饭碗保护，交还原版自由雇佣/解雇
-            if (em.HasBuffer<Efficiency>(building))
+            // 交还原版自由雇佣/解雇：先恢复接管前的编制上限，再清除模组私有效率修正
+            if (em.HasComponent<SoeEnterpriseEmployment>(building))
             {
-                DynamicBuffer<Efficiency> eff = em.GetBuffer<Efficiency>(building);
-                for (int i = eff.Length - 1; i >= 0; i--)
+                SoeEnterpriseEmployment employment = em.GetComponentData<SoeEnterpriseEmployment>(building);
+                Entity snapshotCompany = employment.m_Version == 2 ? owned.m_Company : employment.m_VanillaCompany;
+                if (SoeCompanyLookup.IsOperatingCompany(em, snapshotCompany, out Entity property) &&
+                    property == building && em.HasComponent<WorkProvider>(snapshotCompany))
                 {
-                    if (eff[i].m_Factor == EfficiencyFactor.GateBypass) eff.RemoveAtSwapBack(i);
+                    WorkProvider wp = em.GetComponentData<WorkProvider>(snapshotCompany);
+                    if ((employment.m_Version >= 3 || employment.m_VanillaMaxWorkers > 0)
+                        && wp.m_MaxWorkers != employment.m_VanillaMaxWorkers)
+                    {
+                        wp.m_MaxWorkers = employment.m_VanillaMaxWorkers;
+                        em.SetComponentData(snapshotCompany, wp);
+                    }
                 }
             }
+            SoeEfficiency.Remove(em, building);
 
             em.RemoveComponent<SoeBuildingOwned>(building);
             if (em.HasComponent<SoeEnterpriseEmployment>(building))
@@ -302,7 +319,15 @@ namespace StateOwnedEnterprise.Systems
             if (requested <= 0L || !TryResolveOwnedBuilding(em, target, out Entity building)) return;
 
             SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
+            Entity boundBefore = owned.m_Company;
             Entity company = ResolveBoundCompany(em, building, ref owned);
+            // 重绑必须立即落盘：后续任何提前 return 都不能丢掉新绑定，否则账本会指回已销毁的公司实体
+            if (owned.m_Company != boundBefore)
+            {
+                em.SetComponentData(building, owned);
+                SoeCompanyLookup.EnsureCompanyTag(em, owned.m_Company, building);
+                SoeCompanyLookup.ClearCompanyTag(em, boundBefore, building);
+            }
             if (company == Entity.Null || !em.HasBuffer<Resources>(company)) return;
 
             DynamicBuffer<Resources> resources = em.GetBuffer<Resources>(company);
@@ -316,7 +341,13 @@ namespace StateOwnedEnterprise.Systems
                 EconomyUtils.AddResources(Resource.Money, -(int)plan, resources);
                 int after = EconomyUtils.GetResources(Resource.Money, resources);
                 long actual = (long)before - (long)after;
-                if (actual <= 0L) return;
+                if (actual <= 0L)
+                {
+                    Mod.Log?.Warn($"[SOE] company->soe transfer aborted for building {building.Index}: company cash did not move");
+                    SoeLedger.Append(em, city, SoeLedgerEntry.KindTransferCancelled,
+                        SoeLedgerEntry.ScopeCompany, building, 0L, owned.m_Balance);
+                    return;
+                }
 
                 if (!TransferMath.TryAdd(owned.m_Balance, actual, out long nextBalance))
                 {
@@ -338,7 +369,13 @@ namespace StateOwnedEnterprise.Systems
                 EconomyUtils.AddResources(Resource.Money, plan, resources);
                 int after = EconomyUtils.GetResources(Resource.Money, resources);
                 long actual = (long)after - (long)before;
-                if (actual <= 0L) return;
+                if (actual <= 0L)
+                {
+                    Mod.Log?.Warn($"[SOE] soe->company transfer aborted for building {building.Index}: company cash did not move");
+                    SoeLedger.Append(em, city, SoeLedgerEntry.KindTransferCancelled,
+                        SoeLedgerEntry.ScopeCompany, building, 0L, owned.m_Balance);
+                    return;
+                }
                 if (actual > owned.m_Balance) actual = owned.m_Balance;
 
                 owned.m_Balance -= actual;
@@ -361,9 +398,15 @@ namespace StateOwnedEnterprise.Systems
                 if (!CompanyCashMath.ComputeTreasuryToSoe(requested, treasury.m_Balance, owned.m_Balance, out long actual))
                     return;
 
+                if (!TransferMath.TryAdd(owned.m_Balance, actual, out long nextSoeBalance))
+                {
+                    Mod.Log?.Warn($"[SOE] treasury->soe overflow for building {building.Index}");
+                    return;
+                }
+
                 treasury.m_Balance -= actual;
                 treasury.m_LifetimeSubsidy = SafeAdd(treasury.m_LifetimeSubsidy, actual);
-                owned.m_Balance += actual;
+                owned.m_Balance = nextSoeBalance;
                 owned.m_LifetimeSubsidy = SafeAdd(owned.m_LifetimeSubsidy, actual);
 
                 em.SetComponentData(city, treasury);
@@ -407,6 +450,7 @@ namespace StateOwnedEnterprise.Systems
 
             // 立即应用到公司的 WorkProvider（暂停时也能立刻看到编制变更）
             SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
+            Entity previousCompany = owned.m_Company;
             Entity company = ResolveBoundCompany(em, building, ref owned);
             if (company != Entity.Null && em.HasComponent<WorkProvider>(company))
             {
@@ -416,8 +460,11 @@ namespace StateOwnedEnterprise.Systems
                     ? em.GetBuffer<SoeProtectedEmployee>(building, true).Length
                     : 0;
                 WorkProvider wp = em.GetComponentData<WorkProvider>(company);
-                int effective = CompanyCashMath.ComputeEffectiveMaxWorkers(clamped, wp.m_MaxWorkers, protectedCount);
-                if (clamped > 0 || wp.m_MaxWorkers < effective)
+                if (cfg.BindCompany(company, previousCompany, wp.m_MaxWorkers))
+                    em.SetComponentData(building, cfg);
+                int baseMax = cfg.m_VanillaMaxWorkers;
+                int effective = CompanyCashMath.ComputeEffectiveMaxWorkers(clamped, baseMax, protectedCount);
+                if (wp.m_MaxWorkers != effective)
                 {
                     wp.m_MaxWorkers = effective;
                     em.SetComponentData(company, wp);

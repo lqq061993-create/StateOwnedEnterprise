@@ -56,6 +56,13 @@ namespace StateOwnedEnterprise
             reader.Read(out m_Version);
             reader.Read(out m_PolicyFlags);
             reader.Read(out m_MinWage);
+
+            // 布局变更时在这里按 m_Version 分支（v1 为初始布局，v0.2.2 未新增字段）。
+            if (m_Version > CurrentVersion)
+            {
+                Mod.Log?.Warn($"[SOE] SoeCityPolicies: unsupported format version {m_Version}, values may be misaligned");
+                m_Version = CurrentVersion;
+            }
             m_PolicyFlags &= AllValidFlagsMask;
             if (m_MinWage < 0) m_MinWage = 0;
             if (m_MinWage > MaxMinWage) m_MinWage = MaxMinWage;

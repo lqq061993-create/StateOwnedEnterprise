@@ -63,6 +63,8 @@ namespace StateOwnedEnterprise
         private ValueBinding<string> m_LedgerJson;
         private ValueBinding<string> m_SelectedBuildingJson;
         private ValueBinding<bool> m_EnablePanelHotkey;
+        private ValueBinding<string> m_ModVersion;
+        private ValueBinding<string> m_TransferNotice;
 
         private int m_LastCompanyCount = -1;
         private int m_LastLedgerCount = -1;
@@ -117,6 +119,8 @@ namespace StateOwnedEnterprise
             AddBinding(m_LedgerJson = new ValueBinding<string>(Group, "ledgerJson", "[]"));
             AddBinding(m_SelectedBuildingJson = new ValueBinding<string>(Group, "selectedBuildingJson", "null"));
             AddBinding(m_EnablePanelHotkey = new ValueBinding<bool>(Group, "enablePanelHotkey", true));
+            AddBinding(m_ModVersion = new ValueBinding<string>(Group, "modVersion", Mod.ModVersion));
+            AddBinding(m_TransferNotice = new ValueBinding<string>(Group, "transferNotice", ""));
 
             // 触发命令（全部纯入队，零同步 ECS 修改）
             AddBinding(new TriggerBinding<string>(Group, "deposit", amount => RequestTransfer(SoeTransferRequest.Dir.Deposit, amount)));
@@ -281,6 +285,7 @@ namespace StateOwnedEnterprise
             bool pending = m_TransferSystem != null && m_TransferSystem.HasPending;
             m_TransferPending.Update(pending);
             m_TransferRemaining.Update((m_TransferSystem?.PendingRemaining ?? 0m).ToString(CultureInfo.InvariantCulture));
+            m_TransferNotice.Update(m_TransferSystem?.LastNotice ?? string.Empty);
 
             m_SelectedBuildingJson.Update(BuildSelectedBuildingJson(em));
 
@@ -419,7 +424,7 @@ namespace StateOwnedEnterprise
                     AppendAmount(sb, "balance", o.m_Balance).Append(',');
                     AppendAmount(sb, "reserve", reserve).Append(',');
                     AppendAmount(sb, "lastProfit", o.m_LastMonthProfit).Append(',');
-                    AppendAmount(sb, "arrears", o.m_Arrears).Append(',');
+                    AppendAmount(sb, "arrears", SoeWageDebt.Outstanding(em, building, o.m_Arrears)).Append(',');
                     sb.Append("\"dividendRate\":").Append(o.m_DividendRate).Append(',');
                     sb.Append("\"wageMultiplier\":").Append(o.m_WageMultiplier).Append(',');
                     sb.Append("\"prodIntensity\":").Append(o.m_ProdIntensity).Append(',');
