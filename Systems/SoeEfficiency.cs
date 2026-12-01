@@ -52,7 +52,7 @@ namespace StateOwnedEnterprise.Systems
         public static void Apply(EntityManager em, Entity building)
         {
             if (!em.HasBuffer<Efficiency>(building)) return;
-            DynamicBuffer<Efficiency> buf = em.GetBuffer<Efficiency>(building, true);
+            DynamicBuffer<Efficiency> buf = em.GetBuffer<Efficiency>(building);
 
             int legacy = -1;
             for (int i = 0; i < buf.Length; i++)
@@ -88,7 +88,7 @@ namespace StateOwnedEnterprise.Systems
         public static void Remove(EntityManager em, Entity building)
         {
             if (!em.HasBuffer<Efficiency>(building)) return;
-            DynamicBuffer<Efficiency> buf = em.GetBuffer<Efficiency>(building, true);
+            DynamicBuffer<Efficiency> buf = em.GetBuffer<Efficiency>(building);
             for (int i = buf.Length - 1; i >= 0; i--)
             {
                 EfficiencyFactor factor = buf[i].m_Factor;

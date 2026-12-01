@@ -424,7 +424,7 @@ namespace StateOwnedEnterprise
                     AppendAmount(sb, "balance", o.m_Balance).Append(',');
                     AppendAmount(sb, "reserve", reserve).Append(',');
                     AppendAmount(sb, "lastProfit", o.m_LastMonthProfit).Append(',');
-                    AppendAmount(sb, "arrears", o.m_Arrears).Append(',');
+                    AppendAmount(sb, "arrears", SoeWageDebt.Outstanding(em, building, o.m_Arrears)).Append(',');
                     sb.Append("\"dividendRate\":").Append(o.m_DividendRate).Append(',');
                     sb.Append("\"wageMultiplier\":").Append(o.m_WageMultiplier).Append(',');
                     sb.Append("\"prodIntensity\":").Append(o.m_ProdIntensity).Append(',');

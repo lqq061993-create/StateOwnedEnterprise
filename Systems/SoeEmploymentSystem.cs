@@ -171,12 +171,13 @@ namespace StateOwnedEnterprise.Systems
                     // 4. 先锁定目标员工编制（自定义编制且不低于在职受保护人数），便于按准确分学历槽位复岗与招工
                     SoeEnterpriseEmployment cfg = em.GetComponentData<SoeEnterpriseEmployment>(building);
                     WorkProvider wp = em.GetComponentData<WorkProvider>(company);
+                    if (cfg.BindCompany(company, owned.m_Company, wp.m_MaxWorkers))
+                        em.SetComponentData(building, cfg);
                     int floorCount = ironRiceBowl ? roster.Length : 0;
 
                     // 「跟随原版」必须回到接管前的上限：用 m_VanillaMaxWorkers 快照作为基准，
                     // 而不是当前（可能已被本模组改写的）wp.m_MaxWorkers，否则只能升不能降。
-                    // 快照为 0 表示 v0.2.1 旧存档或状态未知：此时以现值为基准，只升不降，避免误裁员工。
-                    int baseMax = cfg.m_VanillaMaxWorkers > 0 ? cfg.m_VanillaMaxWorkers : wp.m_MaxWorkers;
+                    int baseMax = cfg.m_VanillaMaxWorkers;
                     int effectiveMax = CompanyCashMath.ComputeEffectiveMaxWorkers(cfg.m_CustomMaxWorkers, baseMax, floorCount);
                     if (wp.m_MaxWorkers != effectiveMax)
                     {

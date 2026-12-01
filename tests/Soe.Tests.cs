@@ -132,6 +132,7 @@ namespace StateOwnedEnterprise.Tests
             // 运营准备金（1 个月口径）已在上面断言，这里不再重复
 
             TestSettlePeriod();
+            TestWageDebtReserve();
             TestRepaymentPreservesReserve();
         }
 
@@ -159,6 +160,19 @@ namespace StateOwnedEnterprise.Tests
             CheckEq(arrears, 30_000L, "profit repays the affordable portion of arrears");
             CheckEq(arrearsDelta, -10_000L, "arrears delta records only the affordable repayment");
             CheckEq(remitted, 0L, "no remittance while arrears use the surplus");
+        }
+
+        private static void TestWageDebtReserve()
+        {
+            long balance = 0, arrears = 0, treasury = 0, pending = 0;
+            ushort daysInLoss = 0, wage = 10000;
+            byte production = 100;
+            DividendMath.SettlePeriod(500L, 100, 0L, 0L, true, false, false, false,
+                10000, 30, ref balance, ref arrears, ref daysInLoss, ref wage, ref production,
+                ref treasury, ref pending, out long remitted, out _, out _, out _, wageReserve: 100L);
+
+            CheckEq(balance, 100L, "profit reserves overdue wages for household payment");
+            CheckEq(remitted, 400L, "only profit above the wage debt is available for remittance");
         }
 
         private static void TestSettlePeriod()

@@ -148,7 +148,8 @@ namespace StateOwnedEnterprise.Logic
             out long remitted,
             out long paidSubsidy,
             out long arrearsDelta,
-            out long absorbedLoss)
+            out long absorbedLoss,
+            long wageReserve = 0L)
         {
             remitted = 0L;
             paidSubsidy = 0L;
@@ -164,7 +165,7 @@ namespace StateOwnedEnterprise.Logic
                 balance = SafeAdd(balance, profit);
 
                 long reserve = ComputeMonthlyReserve(lastMonthWage, lastPeriodCost);
-                long avail = ComputeMaxWithdraw(balance, reserve);
+                long avail = ComputeMaxWithdraw(balance, SafeAdd(reserve, Math.Max(0L, wageReserve)));
                 long repay = Math.Min(arrears, avail);
                 balance -= repay;
                 arrears -= repay;

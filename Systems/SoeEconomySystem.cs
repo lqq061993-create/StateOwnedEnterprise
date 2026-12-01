@@ -1,3 +1,4 @@
+using System;
 using Colossal.Serialization.Entities;
 using Game;
 using Game.Buildings;
@@ -119,11 +120,10 @@ namespace StateOwnedEnterprise.Systems
                         effectiveDividendRate, allowAutoCutWage,
                         ref owned, ref treasury, effectiveProfit);
 
-                    // 最低薪资保障：向低于最低月薪标准的在职员工家庭发放真实薪资补差
-                    if (hasEconParams && policies.Has(SoeCityPolicies.FlagMinWageGuarantee) && policies.m_MinWage > 0)
-                    {
-                        PayMinimumWageTopUp(em, city, building, company, policies.m_MinWage, econParams, ref owned, ref treasury);
-                    }
+                    int minimumWage = hasEconParams && policies.Has(SoeCityPolicies.FlagMinWageGuarantee)
+                        ? policies.m_MinWage : 0;
+                    if (minimumWage > 0 || em.HasBuffer<SoeWageDebt>(building))
+                        PayMinimumWageTopUp(em, city, building, company, minimumWage, econParams, ref owned, ref treasury);
 
                     // 国库运营纾困：若公司原版现金不足月运营成本的 50%，自动补足公司现金流
                     if (policies.Has(SoeCityPolicies.FlagCashflowBailout) && owned.m_LastPeriodCost > 0L)
@@ -175,7 +175,8 @@ namespace StateOwnedEnterprise.Systems
                 out long remitted,
                 out long paidSubsidy,
                 out long arrearsDelta,
-                out long _);
+                out long _,
+                wageReserve: SoeWageDebt.Outstanding(em, building));
 
             treasury.m_Balance = treasuryBalance;
             treasury.m_PendingRemit = pendingRemit;
@@ -221,89 +222,84 @@ namespace StateOwnedEnterprise.Systems
             ref SoeBuildingOwned owned,
             ref SoeTreasury treasury)
         {
-            if (!em.HasBuffer<Employee>(company)) return;
+            if (!em.HasBuffer<SoeWageDebt>(building)) em.AddBuffer<SoeWageDebt>(building);
+            var debts = em.GetBuffer<SoeWageDebt>(building);
+            long paidFromCompany = 0;
+            long paidFromTreasury = 0;
 
-            DynamicBuffer<Employee> employees = em.GetBuffer<Employee>(company, true);
-            long totalPaidFromSoe = 0L;
-            long totalPaidFromTreasury = 0L;
-            long totalShortfall = 0L;
-
-            for (int i = 0; i < employees.Length; i++)
+            // Settle earlier payees even if they no longer work here or the policy was disabled.
+            for (int i = 0; i < debts.Length;)
             {
-                Entity worker = employees[i].m_Worker;
-                if (SoeEmploymentSystem.IsWorkerDeadOrGone(em, worker)) continue;
-                if (!em.HasComponent<HouseholdMember>(worker)) continue;
-
-                Entity household = em.GetComponentData<HouseholdMember>(worker).m_Household;
-                if (household == Entity.Null || !em.Exists(household) || em.HasComponent<Deleted>(household)) continue;
-                if (!em.HasBuffer<Resources>(household)) continue;
-
-                int jobLevel = employees[i].m_Level;
-                if (jobLevel > 4) jobLevel = 4;
-                int vanillaWage = econParams.GetWage(jobLevel);
-                if (vanillaWage < 0) vanillaWage = 0;
-                long topUp = CompanyCashMath.ComputeWageTopUp(vanillaWage, minWage);
-                if (topUp <= 0L) continue;
-
-                // 优先从国企账户支付，不足由国库在开启自动补亏时垫付
-                long fromSoe = owned.m_Balance > 0L ? (topUp < owned.m_Balance ? topUp : owned.m_Balance) : 0L;
-                long remain = topUp - fromSoe;
-                long fromTreasury = 0L;
-                if (remain > 0L && treasury.AutoSubsidy && treasury.m_Balance > 0L)
+                var debt = debts[i];
+                if (debt.Amount <= 0 || debt.Household == Entity.Null || !em.Exists(debt.Household) ||
+                    em.HasComponent<Deleted>(debt.Household))
                 {
-                    fromTreasury = remain < treasury.m_Balance ? remain : treasury.m_Balance;
-                    remain -= fromTreasury;
+                    debts.RemoveAt(i);
+                    continue;
                 }
 
-                long actualPaid = fromSoe + fromTreasury;
-                if (actualPaid > 0L)
-                {
-                    DynamicBuffer<Resources> hhRes = em.GetBuffer<Resources>(household);
-                    int before = EconomyUtils.GetResources(Resource.Money, hhRes);
-                    long headroom = (long)int.MaxValue - (long)before;
-                    if (headroom > 0L)
-                    {
-                        int credit = actualPaid > headroom ? (int)headroom : (int)actualPaid;
-                        EconomyUtils.AddResources(Resource.Money, credit, hhRes);
-                        int after = EconomyUtils.GetResources(Resource.Money, hhRes);
-                        long credited = (long)after - (long)before;
-                        if (credited > 0L)
-                        {
-                            long deductSoe = credited < fromSoe ? credited : fromSoe;
-                            long deductTreasury = credited - deductSoe;
-                            owned.m_Balance -= deductSoe;
-                            treasury.m_Balance -= deductTreasury;
-                            totalPaidFromSoe += deductSoe;
-                            totalPaidFromTreasury += deductTreasury;
-                        }
-                    }
-                }
+                debt.Amount -= CreditWages(em, debt.Household, debt.Amount, ref owned, ref treasury,
+                    ref paidFromCompany, ref paidFromTreasury);
+                if (debt.Amount == 0) debts.RemoveAt(i);
+                else debts[i++] = debt;
+            }
 
-                if (remain > 0L)
+            if (minWage > 0 && em.HasBuffer<Employee>(company))
+            {
+                foreach (Employee employee in em.GetBuffer<Employee>(company, true))
                 {
-                    totalShortfall = SafeAdd(totalShortfall, remain);
+                    Entity worker = employee.m_Worker;
+                    if (SoeEmploymentSystem.IsWorkerDeadOrGone(em, worker) || !em.HasComponent<HouseholdMember>(worker))
+                        continue;
+                    Entity household = em.GetComponentData<HouseholdMember>(worker).m_Household;
+                    if (household == Entity.Null || !em.Exists(household) || em.HasComponent<Deleted>(household))
+                        continue;
+                    int vanillaWage = Math.Max(0, econParams.GetWage(Math.Min(4, (int)employee.m_Level)));
+                    long due = CompanyCashMath.ComputeWageTopUp(vanillaWage, minWage);
+                    if (due <= 0) continue;
+
+                    long unpaid = due - CreditWages(em, household, due, ref owned, ref treasury,
+                        ref paidFromCompany, ref paidFromTreasury);
+                    if (unpaid <= 0) continue;
+
+                    int index = 0;
+                    while (index < debts.Length && debts[index].Household != household) index++;
+                    if (index == debts.Length) debts.Add(new SoeWageDebt { Household = household, Amount = unpaid });
+                    else debts[index] = new SoeWageDebt { Household = household, Amount = SafeAdd(debts[index].Amount, unpaid) };
                 }
             }
 
-            if (totalPaidFromTreasury > 0L)
-            {
-                treasury.m_LifetimeSubsidy = SafeAdd(treasury.m_LifetimeSubsidy, totalPaidFromTreasury);
-                owned.m_LifetimeSubsidy = SafeAdd(owned.m_LifetimeSubsidy, totalPaidFromTreasury);
-            }
-
-            long totalPaid = totalPaidFromSoe + totalPaidFromTreasury;
-            if (totalPaid > 0L)
+            treasury.m_LifetimeSubsidy = SafeAdd(treasury.m_LifetimeSubsidy, paidFromTreasury);
+            owned.m_LifetimeSubsidy = SafeAdd(owned.m_LifetimeSubsidy, paidFromTreasury);
+            long totalPaid = SafeAdd(paidFromCompany, paidFromTreasury);
+            if (totalPaid > 0)
             {
                 SoeLedger.Append(em, city, SoeLedgerEntry.KindWageDelta,
-                    totalPaidFromTreasury > 0L ? SoeLedgerEntry.ScopeTreasury : SoeLedgerEntry.ScopeCompany,
-                    building, -totalPaid,
-                    totalPaidFromTreasury > 0L ? treasury.m_Balance : owned.m_Balance);
+                    paidFromTreasury > 0 ? SoeLedgerEntry.ScopeTreasury : SoeLedgerEntry.ScopeCompany,
+                    building, -totalPaid, paidFromTreasury > 0 ? treasury.m_Balance : owned.m_Balance);
             }
+        }
 
-            if (totalShortfall > 0L)
-            {
-                owned.m_Arrears = SafeAdd(owned.m_Arrears, totalShortfall);
-            }
+        private static long CreditWages(EntityManager em, Entity household, long due, ref SoeBuildingOwned owned,
+            ref SoeTreasury treasury, ref long paidFromCompany, ref long paidFromTreasury)
+        {
+            if (!em.HasBuffer<Resources>(household)) return 0;
+            long company = Math.Min(due, Math.Max(0L, owned.m_Balance));
+            long city = treasury.AutoSubsidy ? Math.Min(due - company, Math.Max(0L, treasury.m_Balance)) : 0;
+            var resources = em.GetBuffer<Resources>(household);
+            int before = EconomyUtils.GetResources(Resource.Money, resources);
+            int credit = (int)Math.Min(int.MaxValue, Math.Min((long)int.MaxValue - before, company + city));
+            if (credit <= 0) return 0;
+
+            EconomyUtils.AddResources(Resource.Money, credit, resources);
+            long deposited = Math.Max(0L, (long)EconomyUtils.GetResources(Resource.Money, resources) - before);
+            long companyPaid = Math.Min(company, deposited);
+            long cityPaid = deposited - companyPaid;
+            owned.m_Balance -= companyPaid;
+            treasury.m_Balance -= cityPaid;
+            paidFromCompany = SafeAdd(paidFromCompany, companyPaid);
+            paidFromTreasury = SafeAdd(paidFromTreasury, cityPaid);
+            return deposited;
         }
 
         private static void ApplyCashflowBailout(

@@ -249,21 +249,15 @@ namespace StateOwnedEnterprise.Systems
             owned.CaptureStatistics(em.GetComponentData<CompanyStatisticData>(company));
 
             em.AddComponentData(building, owned);
-            if (!em.HasComponent<SoeEnterpriseEmployment>(building))
+            if (em.HasComponent<WorkProvider>(company))
             {
-                SoeEnterpriseEmployment employment = SoeEnterpriseEmployment.CreateDefault();
-                employment.m_VanillaMaxWorkers = ReadVanillaMaxWorkers(em, company);
-                em.AddComponentData(building, employment);
-            }
-            else
-            {
-                // 旧存档补快照：只在尚未记录时写入，绝不覆盖已有快照
-                SoeEnterpriseEmployment employment = em.GetComponentData<SoeEnterpriseEmployment>(building);
-                if (employment.m_VanillaMaxWorkers == 0)
-                {
-                    employment.m_VanillaMaxWorkers = ReadVanillaMaxWorkers(em, company);
-                    em.SetComponentData(building, employment);
-                }
+                bool hasEmployment = em.HasComponent<SoeEnterpriseEmployment>(building);
+                SoeEnterpriseEmployment employment = hasEmployment
+                    ? em.GetComponentData<SoeEnterpriseEmployment>(building)
+                    : SoeEnterpriseEmployment.CreateDefault();
+                employment.BindCompany(company, Entity.Null, em.GetComponentData<WorkProvider>(company).m_MaxWorkers);
+                if (hasEmployment) em.SetComponentData(building, employment);
+                else em.AddComponentData(building, employment);
             }
             SoeEmploymentSystem.SnapshotEmployeesToRoster(em, building, company);
             SoeCompanyLookup.EnsureCompanyTag(em, company, building);
@@ -296,13 +290,16 @@ namespace StateOwnedEnterprise.Systems
             if (em.HasComponent<SoeEnterpriseEmployment>(building))
             {
                 SoeEnterpriseEmployment employment = em.GetComponentData<SoeEnterpriseEmployment>(building);
-                if (employment.m_VanillaMaxWorkers > 0 && em.HasComponent<WorkProvider>(owned.m_Company))
+                Entity snapshotCompany = employment.m_Version == 2 ? owned.m_Company : employment.m_VanillaCompany;
+                if (SoeCompanyLookup.IsOperatingCompany(em, snapshotCompany, out Entity property) &&
+                    property == building && em.HasComponent<WorkProvider>(snapshotCompany))
                 {
-                    WorkProvider wp = em.GetComponentData<WorkProvider>(owned.m_Company);
-                    if (wp.m_MaxWorkers != employment.m_VanillaMaxWorkers)
+                    WorkProvider wp = em.GetComponentData<WorkProvider>(snapshotCompany);
+                    if ((employment.m_Version >= 3 || employment.m_VanillaMaxWorkers > 0)
+                        && wp.m_MaxWorkers != employment.m_VanillaMaxWorkers)
                     {
                         wp.m_MaxWorkers = employment.m_VanillaMaxWorkers;
-                        em.SetComponentData(owned.m_Company, wp);
+                        em.SetComponentData(snapshotCompany, wp);
                     }
                 }
             }
@@ -453,6 +450,7 @@ namespace StateOwnedEnterprise.Systems
 
             // 立即应用到公司的 WorkProvider（暂停时也能立刻看到编制变更）
             SoeBuildingOwned owned = em.GetComponentData<SoeBuildingOwned>(building);
+            Entity previousCompany = owned.m_Company;
             Entity company = ResolveBoundCompany(em, building, ref owned);
             if (company != Entity.Null && em.HasComponent<WorkProvider>(company))
             {
@@ -462,7 +460,9 @@ namespace StateOwnedEnterprise.Systems
                     ? em.GetBuffer<SoeProtectedEmployee>(building, true).Length
                     : 0;
                 WorkProvider wp = em.GetComponentData<WorkProvider>(company);
-                int baseMax = cfg.m_VanillaMaxWorkers > 0 ? cfg.m_VanillaMaxWorkers : wp.m_MaxWorkers;
+                if (cfg.BindCompany(company, previousCompany, wp.m_MaxWorkers))
+                    em.SetComponentData(building, cfg);
+                int baseMax = cfg.m_VanillaMaxWorkers;
                 int effective = CompanyCashMath.ComputeEffectiveMaxWorkers(clamped, baseMax, protectedCount);
                 if (wp.m_MaxWorkers != effective)
                 {
@@ -565,20 +565,6 @@ namespace StateOwnedEnterprise.Systems
                 return company;
             }
             return Entity.Null;
-        }
-
-        /// <summary>
-        /// 记录接管前的原版编制上限。0 表示「不知道」（旧存档），调用方据此不做降级写回。
-        /// </summary>
-        private static ushort ReadVanillaMaxWorkers(EntityManager em, Entity company)
-        {
-            if (company == Entity.Null || !em.Exists(company) || !em.HasComponent<WorkProvider>(company))
-                return 0;
-
-            int max = em.GetComponentData<WorkProvider>(company).m_MaxWorkers;
-            if (max < 1) max = 1;
-            if (max > ushort.MaxValue) max = ushort.MaxValue;
-            return (ushort)max;
         }
 
         private static long SafeAdd(long a, long b)
